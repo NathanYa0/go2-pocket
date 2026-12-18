@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict';
+import {build} from 'esbuild';
+const {outputFiles}=await build({entryPoints:['src/ui/speech-motions.ts'],bundle:true,format:'esm',platform:'node',write:false});
+const {matchSpeechMotion,StandingMotionRunner,confirmedStanding,PERSON_GREETING}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].text).toString('base64'));
+for(const text of ['sit','Set.','seat!','sit down','set down','seat down'])assert.equal(matchSpeechMotion(text)?.name,'sit');
+for(const text of ["don't sit",'do not sit','sit or stand','set a timer','sitting','stand','stop','six','sick','please sit'])assert.equal(matchSpeechMotion(text),undefined);
+const motion=matchSpeechMotion('sit');
+const sample=at=>({at,mode:1,velocity:[0,0,0],bodyHeight:0.28});
+assert.equal(confirmedStanding(sample(0),0,0),false,'old sample is not post-request proof');
+assert.equal(confirmedStanding(sample(1),1500,0),false);
+assert.equal(confirmedStanding({...sample(1),velocity:[1,0,0]},1,0),false);
+assert.equal(confirmedStanding({...sample(1),bodyHeight:0.12},1,0),false);
+assert.equal(confirmedStanding({...sample(1),mode:undefined},1,0),false);
+assert.equal(confirmedStanding({...sample(1),motionMode:'mcf',errorCode:999},1,0),false);
+assert.equal(confirmedStanding({...sample(1),motionMode:'mcf',errorCode:1013},1,0),true);
+function fixture(transform=s=>s, hook=()=>{}) {
+ let time=0,available=true;const sent=[];let runner;
+ runner=new StandingMotionRunner({available:()=>available,state:()=>transform(sample(time)),send:api=>sent.push({api,time}),now:()=>time,sleep:async ms=>{time+=ms;hook(runner,ms);}});
+ return{runner,sent,disconnect(){available=false;}};
+}
+let f=fixture();await f.runner.run(motion);assert.deepEqual(f.sent.map(s=>s.api),[1003,1004,1009]);assert.ok(f.sent[2].time>=500);
+f=fixture();await f.runner.run(motion,500);assert.equal(f.sent[2].time,1000,'standing confirmed at 500ms, then 500ms wait');
+f=fixture(s=>({...s,mode:10}));await assert.rejects(f.runner.run(motion),/not confirmed/);assert.deepEqual(f.sent.map(s=>s.api),[1003,1004]);
+f=fixture(()=>sample(0));await assert.rejects(f.runner.run(motion),/not confirmed/);
+f=fixture(s=>s,runner=>runner.cancel());await assert.rejects(f.runner.run(motion),/cancelled/);assert.equal(f.sent.length,2);
+f=fixture(s=>s,(_,ms)=>{if(ms===500)f.disconnect();});await assert.rejects(f.runner.run(motion,500),/unavailable/);assert.equal(f.sent.length,2);
+f=fixture(s=>s.at>=1000?{...s,mode:10}:s);await assert.rejects(f.runner.run(motion,500),/lost/);assert.equal(f.sent.length,2);
+console.log('PASS: exact sit aliases; negation/substring rejection; fresh stationary standing proof; halt/stand/sit order; 0.5s delay; stale-state, timeout, Stop and disconnect rejection');
+f=fixture();f.runner.runFromStanding(motion);assert.deepEqual(f.sent.map(s=>s.api),[1009],'already-standing speech sends only Sit');
+f=fixture(s=>({...s,mode:10}));assert.throws(()=>f.runner.runFromStanding(motion),/Standing/);assert.deepEqual(f.sent,[]);
+console.log('PASS: standing-gated speech sends Sit directly; non-standing posture sends nothing');
+
+f=fixture();await f.runner.run(PERSON_GREETING);assert.deepEqual(f.sent.map(s=>s.api),[1003,1004,1016]);
+f=fixture(s=>({...s,mode:10}));await assert.rejects(f.runner.run(PERSON_GREETING),/shake hand command was not sent/);assert.equal(f.sent.length,2);
+console.log('PASS: person greeting sends Shake Hand only after standing confirmation');
+const normalStand={haltFirst:false,skipStandIfAlreadyStanding:true};
+f=fixture(s=>s.at===0?{...s,mode:10}:s);let voiceAt=-1;
+await f.runner.run(PERSON_GREETING,100,{...normalStand,beforeMotion:async()=>{voiceAt=f.sent.length;}});
+assert.deepEqual(f.sent.map(s=>s.api),[1004,1016],'normal Stand command without preceding sport StopMove');assert.equal(voiceAt,1,'voice starts after stand and before paw');assert.equal(f.sent[1].time,600);
+f=fixture();await f.runner.run(PERSON_GREETING,100,normalStand);assert.deepEqual(f.sent.map(s=>s.api),[1016],'do not re-stand an already standing dog');
+f=fixture();await assert.rejects(f.runner.run(PERSON_GREETING,100,{...normalStand,beforeMotion:async()=>{f.runner.cancel();}}),/cancelled/);assert.equal(f.sent.length,0);
+console.log('PASS: person greeting uses normal Stand without StopMove, skips redundant Stand, settles 0.1s, voices before paw, and cancels during audio');

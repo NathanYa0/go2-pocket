@@ -77,7 +77,7 @@ export function r1ModeToState(mode: number | undefined): G1State {
 
 export interface RobotAction {
   apiId: number;
-  localAction?: 'parrot' | 'communication';
+  localAction?: 'parrot' | 'communication' | 'voice' | 'person';
   name: string;
   icon: string;
   /** JSON parameter string sent with the request. Defaults to '{}'. */
@@ -253,6 +253,8 @@ const R1:  ReadonlyArray<RobotFamily> = ['R1'];
 
 /** Go2 actions (tricks/gestures) — fire to rt/api/sport/request. */
 export const GO2_ACTIONS: RobotAction[] = [
+  { apiId: 0, localAction: 'voice', name: 'Voice to text', icon: '/sprites/audio_mic.svg', families: GO2 },
+  { apiId: 0, localAction: 'person', name: 'Person detection', icon: '/icons/op_video.svg', families: GO2 },
   { apiId: SPORT_CMD.Wallow, name: 'Roll Over', icon: '/icons/rollOver.svg', families: GO2 },
   { apiId: SPORT_CMD.Stretch, name: 'Stretch', icon: '/icons/stretch.svg', families: GO2 },
   { apiId: SPORT_CMD.Hello, name: 'Shake Hand', icon: '/icons/shakeHands.svg', families: GO2 },

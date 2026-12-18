@@ -35,6 +35,8 @@
 	<string>Connect directly to your Go2 and Bluetooth remote, and set up Wi-Fi.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Find and connect to Go2 on your Wi-Fi for camera, mapping, audio and control.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Turn audio from your robot’s microphone into text on this iPhone.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Use your microphone to talk through Go2 and record audio.</string>
 	<key>UIApplicationSceneManifest</key>

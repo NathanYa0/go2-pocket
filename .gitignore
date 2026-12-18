@@ -1,5 +1,6 @@
 node_modules/
 dist/
+public/models/person/
 .playwright-cli/
 output/
 ios/App/App/public/

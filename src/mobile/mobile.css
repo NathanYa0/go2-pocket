@@ -259,3 +259,12 @@ body[data-screen=mapping] .pocket-tabbar,body[data-screen=mapping] .pocket-previ
 .mapping-screen .mapping-viewport .pip-camera {width:140px;height:86px;top:12px;left:12px}
 .mapping-screen .mapping-trace-legend {right:56px;font-size:10px}
 @media(prefers-reduced-motion:reduce) {.mapping-sidebar-right,.mapping-drawer-toggle {transition:none!important}}
+
+/* Make the standing stop explicit while retaining the toolbar footprint. */
+.control-screen .pocket-drive-stop {
+  flex-direction:column;gap:2px;padding:4px;scale:1;
+  background:#b42d30!important;border-color:#b42d30!important;
+}
+.control-screen .pocket-drive-stop svg {width:24px;height:24px;flex-shrink:0}
+.control-screen .pocket-drive-stop span {font-size:12px;line-height:14px;font-weight:800}
+.pocket-quick-actions button[hidden] {display:none!important}

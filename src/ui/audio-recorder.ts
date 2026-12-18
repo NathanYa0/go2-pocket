@@ -100,7 +100,8 @@ registerProcessor('recorder-processor', RecorderProcessor);
 `;
 
 export class AudioRecorder {
-  constructor(private inputStream?: MediaStream, private recordingGain = 1, private noiseReduction = false) {}
+  constructor(private inputStream?: MediaStream, private recordingGain = 1, private noiseReduction = false,
+    private onPcm?: (samples: Int16Array) => void) {}
   private audioContext: AudioContext | null = null;
   private workletNode: AudioWorkletNode | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
@@ -180,6 +181,7 @@ export class AudioRecorder {
           int16Data[i] = Math.max(-32768, Math.min(32767, inputData[i] * this.recordingGain * 32768));
         }
         this.pcmData.push(int16Data);
+        this.onPcm?.(int16Data);
       };
 
       this.sourceNode.connect(this.workletNode);

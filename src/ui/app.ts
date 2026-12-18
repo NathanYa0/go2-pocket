@@ -1,3 +1,9 @@
+import { StandingStop } from './standing-stop';
+import { StandingMotionRunner, matchSpeechMotion, confirmedStanding, SPEECH_MOTIONS, PERSON_GREETING, type StandingTelemetry } from './speech-motions';
+import { REQUIRE_STANDING_FOR_SPEECH } from './speech-settings';
+import { PersonGreetingAudio } from './person-greeting-audio';
+import { openPersonDetectionPanel } from './components/person-detection-panel';
+import { openVoiceCommandPanel } from './components/voice-command-panel';
 import { DRIVE_SPEED_KEY, driveSpeedPercent, loadDriveSpeed, scaleDriveInput } from './drive-speed';
 import { rememberRobotAddress } from '../connection/auto-discovery';
 import { renderHome, renderTools } from '../mobile/home';
@@ -103,11 +109,14 @@ export class App {
   private mobileJoysticks: Joystick[] = [];
 
   mobileSuspend(reason: 'background' | 'navigation' = 'navigation'): void {
+    this.standingMotionRunner?.cancel();
     this.mappingPage?.cancelAnchorReturn();
     // Native file pickers take focus. Keep only that idle picker alive;
     // movement and other actions still suspend below. Navigation/stop force close.
     this.closeCommunicationPanel?.(reason === 'background');
     if (reason !== 'background') this.closeCommunicationPanel = null;
+    this.closeVoicePanel?.(); this.closeVoicePanel = null;
+    this.closePersonPanel?.(); this.closePersonPanel = null;
     this.closeParrotPanel?.(); this.closeParrotPanel = null;
     this.parrot?.cancel();
     this.trickOrTreat?.cancel();
@@ -204,6 +213,13 @@ export class App {
   private closeCommunicationPanel: ((preserveFilePicker?: boolean) => void) | null = null;
   private openingCommunication = false;
   private parrot: Parrot | null = null;
+  private standingStop = new StandingStop();
+  private resumeStandingButton: HTMLButtonElement | null = null;
+  private closeVoicePanel: (() => void) | null = null;
+  private closePersonPanel: (() => void) | null = null;
+  private personSittingAt = -Infinity;
+  private standingMotionRunner: StandingMotionRunner | null = null;
+  private standingTelemetry: StandingTelemetry | null = null;
   private closeParrotPanel: (() => void) | null = null;
   /** In-flight arm (G1 teaching) requests keyed by request id → resolver.
    *  Resolves with { code, data } so callers can branch on the status code. */
@@ -527,21 +543,40 @@ export class App {
 
     const quick = document.createElement('div');
     quick.className = 'pocket-quick-actions';
-    for (const [label, api] of [['Stand', SPORT_CMD.StandUp], ['Lie down', SPORT_CMD.StandDown], ['Stop', SPORT_CMD.StopMove]] as const) {
+    const walkShortcut = cloudApi.connectFamily === 'Go2'
+      ? ['Freewalk', SPORT_CMD.FreeWalk] as const : ['Lie down', SPORT_CMD.StandDown] as const;
+    for (const [label, api] of [['Stand', SPORT_CMD.StandUp], walkShortcut, ['Stop', SPORT_CMD.StopMove]] as const) {
       const button = document.createElement('button');
       const glyph = label === 'Stand' ? '<img src="/icons/mode_stand.svg" alt="">'
         : label === 'Lie down' ? '<img src="/icons/lieDown.svg" alt="">'
+        : label === 'Freewalk' ? '<img src="/icons/mode_freeWalk.svg" alt="">'
         : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m8 2 8 0 6 6v8l-6 6H8l-6-6V8z"/><rect x="8" y="8" width="8" height="8" rx="1" fill="currentColor" stroke="none"/></svg>';
-      button.innerHTML = glyph + (label === 'Stop' ? '' : `<span>${label}</span>`);
-      button.setAttribute('aria-label', label === 'Stop' ? 'Stop moving' : label);
+      button.innerHTML = glyph + `<span>${label === 'Stop' ? 'STOP' : label}</span>`;
+      button.setAttribute('aria-label', label === 'Stop' ? 'Stop robot' : label);
       button.addEventListener('click', () => {
         if (preview) return;
+        if (label === 'Stop' && cloudApi.connectFamily === 'Go2') { this.stopRobot(); return; }
         if (this.isEmergencyStopped()) { this.notifyEstopBlocked(); return; }
         this.mobileSuspend();
-        this.publishRequestLogged(RTC_TOPIC.SPORT_MOD, api, '{}', { label: `mobile ${label}` });
+        if (label === 'Stand') this.requestStand();
+        else this.publishRequestLogged(RTC_TOPIC.SPORT_MOD, api, label === 'Freewalk' ? '{"data":true}' : '{}', { label: `mobile ${label}` });
       });
       if (label === 'Stop') { button.className = 'pocket-drive-stop'; this.controlUi.appendChild(button); }
       else quick.appendChild(button);
+    }
+    if (cloudApi.connectFamily === 'Go2') {
+      const resume = document.createElement('button');
+      resume.textContent = 'Resume controls';
+      resume.hidden = !this.standingStop.active;
+      resume.onclick = () => {
+        this.mobileSuspend();
+        this.standingStop.resume();
+        this.startJoystickLoop();
+        resume.hidden = true;
+        this.notifyBlocked('Controls resumed. Previous actions will not restart.');
+      };
+      this.resumeStandingButton = resume;
+      quick.appendChild(resume);
     }
     this.controlUi.appendChild(quick);
 
@@ -562,31 +597,46 @@ export class App {
     }
 
 
-    const demo = document.createElement('button');
-    demo.type = 'button';
-    demo.className = 'pocket-trick-or-treat';
-    demo.setAttribute('aria-label', 'Trick or Treat');
-    demo.title = 'Dance 1 with the saved Trick or Treat recording';
-    demo.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 18V5l11-2v13M9 9l11-2"/><ellipse cx="6" cy="18" rx="3" ry="2"/><ellipse cx="17" cy="16" rx="3" ry="2"/></svg><span>Trick or Treat</span>';
-    quick.appendChild(demo);
-    this.trickOrTreat = new TrickOrTreat({
-      request: (api, payload) => this.publishAudioRequest(api, payload, true),
-      available: () => !preview && !!this.dataHandler && !!this.webrtc && this.currentScreen === 'control' && !this.isEmergencyStopped(),
-      dance: () => this.publishRequestLogged(RTC_TOPIC.SPORT_MOD, SPORT_CMD.Dance1, '{}', { label: 'Trick or Treat / Dance 1' }),
-      stopDance: () => { this.publishRequestLogged(RTC_TOPIC.SPORT_MOD, SPORT_CMD.StopMove, '{}', { label: 'Trick or Treat / stop' }); },
-      state: (label, busy) => {
-        demo.disabled = busy; demo.setAttribute('aria-busy', String(busy));
-        demo.querySelector('span')!.textContent = label;
-      },
-      error: message => this.notifyBlocked(message),
-    });
-    demo.addEventListener('click', () => {
-      if (preview) return;
-      if (this.isEmergencyStopped()) { this.notifyEstopBlocked(); return; }
-      if (demo.disabled) return;
-      this.mobileSuspend();
-      void this.trickOrTreat?.start();
-    });
+    if (cloudApi.connectFamily === 'Go2') {
+      // Replace only the old Trick or Treat shortcut; preserve the row layout.
+      const laydown = document.createElement('button');
+      laydown.type = 'button';
+      laydown.setAttribute('aria-label', 'Laydown');
+      laydown.innerHTML = '<img src="/icons/lieDown.svg" alt=""><span>Laydown</span>';
+      laydown.addEventListener('click', () => {
+        if (preview) return;
+        if (this.isEmergencyStopped()) { this.notifyEstopBlocked(); return; }
+        this.mobileSuspend();
+        this.publishRequestLogged(RTC_TOPIC.SPORT_MOD, SPORT_CMD.StandDown, '{}', { label: 'mobile Laydown' });
+      });
+      quick.appendChild(laydown);
+    } else {
+      const demo = document.createElement('button');
+      demo.type = 'button';
+      demo.className = 'pocket-trick-or-treat';
+      demo.setAttribute('aria-label', 'Trick or Treat');
+      demo.title = 'Dance 1 with the saved Trick or Treat recording';
+      demo.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 18V5l11-2v13M9 9l11-2"/><ellipse cx="6" cy="18" rx="3" ry="2"/><ellipse cx="17" cy="16" rx="3" ry="2"/></svg><span>Trick or Treat</span>';
+      quick.appendChild(demo);
+      this.trickOrTreat = new TrickOrTreat({
+        request: (api, payload) => this.publishAudioRequest(api, payload, true),
+        available: () => !preview && !!this.dataHandler && !!this.webrtc && this.currentScreen === 'control' && !this.isEmergencyStopped(),
+        dance: () => this.publishRequestLogged(RTC_TOPIC.SPORT_MOD, SPORT_CMD.Dance1, '{}', { label: 'Trick or Treat / Dance 1' }),
+        stopDance: () => { this.publishRequestLogged(RTC_TOPIC.SPORT_MOD, SPORT_CMD.StopMove, '{}', { label: 'Trick or Treat / stop' }); },
+        state: (label, busy) => {
+          demo.disabled = busy; demo.setAttribute('aria-busy', String(busy));
+          demo.querySelector('span')!.textContent = label;
+        },
+        error: message => this.notifyBlocked(message),
+      });
+      demo.addEventListener('click', () => {
+        if (preview) return;
+        if (this.isEmergencyStopped()) { this.notifyEstopBlocked(); return; }
+        if (demo.disabled) return;
+        this.mobileSuspend();
+        void this.trickOrTreat?.start();
+      });
+    }
 
     // Operation layout
     const opWrapper = document.createElement('div');
@@ -608,6 +658,8 @@ export class App {
     w2.className = 'wrapper-2';
     this.actionBar = new ActionBar(w2, (action) => {
       if (action.localAction === 'communication') { void this.showCommunication(); return; }
+      if (action.localAction === 'voice') { this.showVoiceCommands(); return; }
+      if (action.localAction === 'person') { this.showPersonDetection(); return; }
       if (action.localAction === 'parrot') { this.showParrot(); return; }
       this.parrot?.cancel();
       this.trickOrTreat?.cancel();
@@ -1141,6 +1193,7 @@ export class App {
   // ── Joystick Publishing Loop ──
 
   private startJoystickLoop(): void {
+    if (this.joystickTimer !== null) return;
     this.joystickTimer = setInterval(() => {
       // Gamepad active → publish its state on the same 20 Hz cadence.
       if (this.activeSourceId?.startsWith('gamepad:') && this.gamepadManager?.currentState) {
@@ -1176,10 +1229,13 @@ export class App {
     }, 50);
   }
 
-  private stopJoystickLoop(): void {
+  private stopJoystickLoop(destroyControls = true): void {
     this.mobileSuspend();
-    this.mobileJoysticks.forEach(j => j.destroy());
-    this.mobileJoysticks = [];
+    // A standing stop pauses input; navigation/disconnect removes the controls.
+    if (destroyControls) {
+      this.mobileJoysticks.forEach(j => j.destroy());
+      this.mobileJoysticks = [];
+    }
     if (this.joystickTimer) {
       clearInterval(this.joystickTimer);
       this.joystickTimer = null;
@@ -1380,6 +1436,10 @@ export class App {
     options?: { priority?: boolean; label?: string; extra?: Record<string, unknown> },
   ): number | undefined {
     if (preview) return undefined;
+    if (cloudApi.connectFamily === 'Go2' && this.standingStop.active) {
+      if (topic === RTC_TOPIC.SPORT_MOD && !this.standingStop.permitsSport(apiId)) return undefined;
+      if (topic === RTC_TOPIC.AUDIOHUB && (apiId === 1002 || apiId === 4001)) return undefined;
+    }
     if (topic === RTC_TOPIC.SPORT_MOD && apiId === 1029) {
       window.alert('The greeting action (API 1029) remains unavailable after this Go2 fell backward. A safe fix has not been verified.');
       return undefined;
@@ -1766,6 +1826,10 @@ export class App {
     // robot's current state on connect — the user already in Walk2
     // would still see all gestures greyed.
     const currentMode = d.mode ?? d.fsm_id;
+    this.standingTelemetry = {
+      at: performance.now(), mode: d.mode, errorCode: d.error_code,
+      motionMode: this.robotState.motionMode, velocity: d.velocity?.slice(), bodyHeight: d.body_height,
+    };
 
     if (d.position) this.robotState.position = d.position;
     if (d.velocity) this.robotState.velocity = d.velocity;
@@ -1786,6 +1850,10 @@ export class App {
     // motion_switcher name selects the mechanism: "mcf" reports the mode in
     // error_code; the other modes report it in the small `mode` enum.
     if (!isG1Family(cloudApi.connectFamily)) {
+      this.personSittingAt = go2DecodeState(
+        { mode: d.mode, gait_type: d.gait_type, error_code: d.error_code },
+        this.robotState.motionMode,
+      ) === 'sit' ? performance.now() : -Infinity;
       this.actionBar?.setGo2State(go2DecodeState(
         { mode: d.mode, gait_type: d.gait_type, error_code: d.error_code },
         this.robotState.motionMode,
@@ -2514,6 +2582,135 @@ export class App {
     } finally { this.openingCommunication = false; }
   }
 
+  /** The normal Stand button and automation use exactly this same request. */
+  private requestStand(): number | undefined {
+    return this.publishRequestLogged(RTC_TOPIC.SPORT_MOD, SPORT_CMD.StandUp, '{}', { label: 'Stand' });
+  }
+
+  private createStandingMotionRunner(available: () => boolean): StandingMotionRunner {
+    return new StandingMotionRunner({
+      available, state: () => this.standingTelemetry,
+      send: api => {
+        if (!available()) throw new Error('Robot unavailable or controls stopped.');
+        const id = api === SPORT_CMD.StandUp ? this.requestStand()
+          : this.publishRequestLogged(RTC_TOPIC.SPORT_MOD, api, '{}', { label: 'Stand before motion' });
+        if (id === undefined) throw new Error('Motion request could not be sent.');
+      },
+    });
+  }
+
+  /**
+   * PERSON GREETING — start here to change what happens when someone is seen.
+   * The panel sends camera frames to person-worker.ts (any person, no identity
+   * recognition). PersonPresence requires one second of continuous detections
+   * while sitting before calling greet() below. The panel finishes after one
+   * greeting; the user must press Start detection for another.
+   *
+   * Start detection -> prepare(): normal Stand -> confirmed standing -> 500 ms
+   * -> Sit. Person detected -> greet(): normal Stand if needed -> confirmed
+   * stationary standing -> 100 ms -> request saved Nice voice -> Shake Hand.
+   * The voice request starts playback; it does not wait for the clip to finish.
+   *
+   * To customize: change PERSON_GREETING in speech-motions.ts for the motion,
+   * the 100 argument below for the post-standing pause (milliseconds), or the
+   * Nice recording in Communication for the spoken line. Keep runner.run and
+   * cancelGreeting: they prevent delayed actions after Stop/Close/disconnect.
+   * Update the status strings here and panel copy when changing the behavior.
+   */
+  private showPersonDetection(): void {
+    this.mobileSuspend();
+    const handler = this.dataHandler;
+    const available = () => !preview && cloudApi.connectFamily === 'Go2' && !!handler
+      && handler === this.dataHandler && this.webrtc?.channel?.readyState === 'open'
+      && this.currentScreen === 'control' && !this.isEmergencyStopped();
+    const runner = this.createStandingMotionRunner(available);
+    this.standingMotionRunner = runner;
+    let greetingAudio: PersonGreetingAudio | null = null;
+    let audioCleanup = Promise.resolve();
+    let automationEpoch = 0;
+    const selectionKey = `go2_communication_clips_v1_${this.connectionConfig?.serialNumber || this.connectionConfig?.ip || 'preview'}`;
+    const cancelGreeting = () => {
+      automationEpoch++;
+      runner.cancel();
+      if (greetingAudio) {
+        audioCleanup = greetingAudio.close();
+        greetingAudio = null;
+      }
+    };
+    // Match the Stand button; avoid an extra sport StopMove or redundant Stand.
+    const normalStand = { haltFirst: false, skipStandIfAlreadyStanding: true };
+    this.closePersonPanel = openPersonDetectionPanel({
+      stream: () => this.videoStream,
+      available,
+      prepare: async () => {
+        const epoch = automationEpoch;
+        await audioCleanup;
+        if (epoch !== automationEpoch || !available()) throw new Error('Detection preparation cancelled.');
+        await runner.run(SPEECH_MOTIONS[0], 500, normalStand);
+      },
+      greet: async () => {
+        // Uses this robot's selected "Nice to meet you" clip from Communication.
+        // No saved clip means motion only. Audio errors abort the greeting.
+        const audio = new PersonGreetingAudio({
+          available,
+          selectedNice: () => { try { return JSON.parse(localStorage.getItem(selectionKey) || '{}').nice; } catch { return undefined; } },
+          request: (api, payload) => {
+            if (!handler || handler !== this.dataHandler) return Promise.reject(new Error('Go2 is disconnected.'));
+            return this.publishAudioRequest(api, payload, true);
+          },
+        });
+        greetingAudio = audio;
+        let played = false;
+        // 100 ms = 0.1 s AFTER standing confirmation, not the camera debounce.
+        // For a silent action, omit beforeMotion (and the audio setup above).
+        // Keep the runner so the chosen action still waits for standing proof.
+        await runner.run(PERSON_GREETING, 100, {
+          ...normalStand, beforeMotion: async () => { played = await audio.play(); },
+        });
+        return played ? 'Nice to meet you voice and Shake Hand requested.'
+          : 'Shake Hand requested. Save a Nice to meet you voice in Communication to add speech.';
+      },
+      cancelPrepare: cancelGreeting,
+      sitting: () => performance.now() - this.personSittingAt < 3000,
+      stand: () => {
+        if (!available()) throw new Error('Go2 is unavailable or controls are paused.');
+        const id = this.requestStand();
+        if (id === undefined) throw new Error('Stand request could not be sent.');
+      },
+    });
+  }
+
+  private showVoiceCommands(): void {
+    this.mobileSuspend();
+    const handler = this.dataHandler;
+    const available = () => !preview && cloudApi.connectFamily === 'Go2' && !!handler && handler === this.dataHandler && this.webrtc?.channel?.readyState === 'open' && this.currentScreen === 'control' && !this.isEmergencyStopped();
+    const runner = this.createStandingMotionRunner(available);
+    this.standingMotionRunner = runner;
+    this.closeVoicePanel = openVoiceCommandPanel({
+      available,
+      standing: () => available() && confirmedStanding(this.standingTelemetry, performance.now(), -Infinity),
+      cancelMotion: () => runner.cancel(),
+      stop: () => this.stopRobot(),
+      stand: () => {
+        if (!available()) throw new Error('Go2 is unavailable or controls are paused.');
+        const id = this.requestStand();
+        if (id === undefined) throw new Error('Stand request could not be sent.');
+      },
+      motion: async text => {
+        const motion = matchSpeechMotion(text);
+        if (!motion) return 'No matching motion command. Nothing sent.';
+        if (REQUIRE_STANDING_FOR_SPEECH) runner.runFromStanding(motion);
+        else await runner.run(motion);
+        return 'Standing confirmed; sit requested. Check the dog to confirm it sat.';
+      },
+      stream: () => {
+        const stream = this.audioEl?.srcObject;
+        if (!(stream instanceof MediaStream)) throw new Error('Go2 microphone audio is unavailable.');
+        return stream;
+      },
+    });
+  }
+
   private showParrot(): void {
     if (this.parrot?.busy) { this.notifyBlocked('Parrot is finishing. Please wait.'); return; }
     this.mobileSuspend();
@@ -2812,10 +3009,38 @@ export class App {
 
   // ── Robot Commands ──
 
+  private stopRobot(): void {
+    if (preview || cloudApi.connectFamily !== 'Go2') return;
+    if (this.emergencyStopped) { this.notifyEstopBlocked(); return; }
+    const connected = !!this.dataHandler && this.webrtc?.channel?.readyState === 'open';
+    try {
+      this.standingStop.engage(() => {
+        this.mobileSuspend();
+        this.automaticMappingPage?.stop();
+        this.stopJoystickLoop(false);
+        this.setActiveInputSource(null);
+        this.dataHandler?.publish(RTC_TOPIC.WIRELESS_CONTROLLER, { lx: 0, ly: 0, rx: 0, ry: 0, keys: 0 });
+        this.publishRequestLogged(RTC_TOPIC.AUDIOHUB, 1003, '{}', { label: 'Stop / pause audio' });
+      }, api => {
+        if (connected) this.publishRequestLogged(RTC_TOPIC.SPORT_MOD, api, '{}', {
+          priority: true, label: 'Stop / halt',
+        });
+      });
+    } finally {
+      if (this.resumeStandingButton) this.resumeStandingButton.hidden = false;
+      this.notifyBlocked(connected
+        ? 'Stop requested. Controls paused until Resume; verify the dog has stopped.'
+        : 'Controls paused. Dog disconnected — stop request could not be delivered.');
+    }
+  }
+
   private sendStop(active: boolean): void {
     this.emergencyStopped = active;
     if (!active) return;
+    this.standingMotionRunner?.cancel();
     this.closeCommunicationPanel?.(); this.closeCommunicationPanel = null;
+    this.closeVoicePanel?.(); this.closeVoicePanel = null;
+    this.closePersonPanel?.(); this.closePersonPanel = null;
     this.closeParrotPanel?.(); this.closeParrotPanel = null;
     this.parrot?.cancel();
     this.trickOrTreat?.cancel();
@@ -2858,14 +3083,14 @@ export class App {
   /** True when the e-stop is engaged. Joystick + sport-action paths
    *  check this and bail with a toast rather than publishing. */
   private isEmergencyStopped(): boolean {
-    return this.emergencyStopped;
+    return this.emergencyStopped || (cloudApi.connectFamily === 'Go2' && this.standingStop.active);
   }
 
   /** Throttled "release the emergency stop first" toast — shows at most
    *  once per second, auto-dismisses after ~2.5 s. Mounts onto the
    *  control overlay so it sits below the navbar's e-stop button. */
   private notifyEstopBlocked(): void {
-    this.notifyBlocked('Emergency stop engaged — swipe the red bar right to release.');
+    this.notifyBlocked(this.emergencyStopped ? 'Emergency stop engaged — swipe the red bar right to release.' : 'Controls paused by Stop. Press Resume controls to move again.');
   }
 
   /** R1 click-time rules, mirroring the official webview's opera-bar handler
@@ -3014,6 +3239,8 @@ export class App {
   }
 
   private disconnect(): void {
+    this.standingTelemetry = null;
+    this.personSittingAt = -Infinity;
     this.latestLidarData = null;this.latestLidarAt = -Infinity;
     this.latestLocalRobotPose = null;this.latestLocalRobotPoseAt = -Infinity;
     this.localConnectAbort?.abort(); this.localConnectAbort = null;

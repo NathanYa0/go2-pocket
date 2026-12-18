@@ -273,3 +273,128 @@ physical-remote commands that bypass the app are outside this setting.
 Verification: `npm run check:speed` with the Vite dev server running. The test
 uses mocked transport and validates slider persistence, scaled touch/gamepad/BT
 wire output, button preservation, zero release and malformed input bounds.
+
+## Voice to text
+
+Open **Actions → Voice to text**, press **Start recording**, and speak a word or
+sentence near the dog's microphone. Press **Stop recording** when finished.
+Recording no longer stops on silence (maximum 60 seconds). The panel shows a red notice and disables recording unless Go2 is confirmed
+standing and stationary. A matching sit command in live iPhone text automatically ends capture and
+requests Sit once, without pressing Stop recording or waiting for final text.
+No checkbox is required. **Stand** is available inside the panel; it cancels
+recording/pending motion and sends StandUp directly.
+
+On supported iPhones, Apple's Speech framework receives 16 kHz PCM chunks from
+the existing dog WebRTC microphone stream and shows partial text while recording.
+Allow the Speech Recognition permission when prompted. No iPhone microphone is
+opened. Both support checking and `requiresOnDeviceRecognition` enforce local
+recognition; it never silently falls back to Apple's servers. English recognition
+must be available on the device. If on-device recognition is unsupported, the
+panel uses the existing Transformers.js / Whisper tiny English browser worker;
+that fallback needs internet for its first model download and finishes after Stop.
+
+Speech capture bypasses the spectral filter's 0.4-second calibration so the first
+syllable is preserved. Other audio tools keep their existing noise filtering.
+Close, navigation, backgrounding, Stop, and disconnection cancel recognition.
+Session IDs reject late callbacks. Native PCM is batched in 100 ms chunks and
+flushed in order before finishing. Recognition accuracy and latency still need
+live verification with the dog. Run `npm run check:voice` for Start/Stop,
+sentences, cancellation, native PCM streaming, and partial/final text tests.
+
+## Stop and pause controls (Go2)
+
+The red **STOP** button in Drive latches an app control pause, cancels voice,
+Parrot, music/dance sequences and local mapping movement, clears joystick/remote
+relay input, pauses robot audio playback, then sends priority **StopMove (1003)**. It sends no StandUp or other posture
+command, so stopping does not explicitly make a lying dog stand. It does not send Damp, which releases motor effort.
+
+While paused, new app sport actions and audio playback starts are blocked. Select
+**Resume controls** to accept new input; previous actions are not restarted. A
+control pause never overrides an active emergency damping stop. When disconnected,
+the app pauses its controls but cannot deliver the stop to the robot.
+
+The toast reports requests, not confirmed physical stopping. Firmware may reject or
+delay interruptions, especially during dynamic tricks; a network button cannot
+promise an immediate physical stop or override another independent controller.
+Live firmware behavior still needs verification in a clear area with the physical
+remote available. Tests: `npm run check:stop`.
+
+### Person detection and greeting
+
+On Go2, open **Actions → Person detection** (below Voice to text). Pressing
+**Start detection** uses the same StandUp request as the normal Stand button
+(without a preceding sport StopMove), waits for fresh stationary standing
+telemetry, waits another **0.5 seconds**, then requests Sit. If already confirmed
+standing, it skips the redundant Stand request. The detector
+starts after this preparation and requires a fresh sitting report before it can
+trigger a greeting preview. If standing confirmation fails, Sit and detection
+are not started. **Stop detection & stand** cancels preparation/detection and sends StandUp
+directly, without the Stop/Resume control latch. Close, Stop, backgrounding,
+and disconnect also cancel pending preparation and detection. Keep the space clear for posture changes.
+
+While sitting, a person visible for one second triggers the shared standing
+runner: the normal StandUp request if needed (no sport StopMove), fresh
+stationary standing confirmation, a **0.1-second** settling delay, then the saved
+**Nice to meet you** voice from Communication and **Shake Hand (1016)**. The
+voice uses the same saved-slot naming and selected clip as Communication, plays
+once, and remains unchanged. With no saved voice, the paw gesture still runs.
+Stop/Close cancels pending greeting work and pauses/restores greeting audio. The detector finishes after that request. Press Start
+detection again for another greeting; it will not repeatedly greet the same
+person automatically. Failed standing confirmation sends no handshake. Stop
+detection, Close, backgrounding, or disconnect cancels a pending greeting.
+
+It detects any person from the dog camera, never the phone camera, without
+identifying them. Processing stays on the device. Fresh frames/results and
+sitting reports are required before triggering. Phone performance and physical
+motion behavior still need real-device testing.
+
+`npm run dev` and `npm run build` run `prepare:person-model`. This copies the
+installed MediaPipe runtime and downloads Google's version-1 EfficientDet Lite0
+int8 model on the first build, verifying its pinned SHA256. Generated files live
+in ignored `public/models/person/` and are included in web/iOS/Android bundles,
+so no model download is needed while connected to the robot hotspot. The first
+build needs internet; subsequent builds reuse the verified model. Source:
+https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite
+
+Run `npm run check:person` for presence timing and panel cancellation tests.
+
+### Adding speech-driven motions
+
+The developer entry point is `src/ui/speech-motions.ts`. Its comments explain how
+to add a named motion and exact aliases to `SPEECH_MOTIONS`, then use
+`StandingMotionRunner` rather than publishing from transcription callbacks.
+The panel requires standing and matches live iPhone text as it arrives. A live
+match freezes that command, ends capture and cancels recognition before running
+it once. Short recognized words do not need to satisfy WAV minimum duration.
+The browser fallback matches after transcription completes; results more than
+15 seconds after Stop recording are ineligible. Matching is case-insensitive and tolerates
+trailing punctuation.
+
+The obvious developer switch is **REQUIRE_STANDING_FOR_SPEECH** in
+`src/ui/speech-settings.ts`. Set it to `false` to disable the red recording gate.
+This does not remove motion safeguards: when the gate is off, mapped motions use
+the stand-first runner. With the gate on, opening the panel never moves the dog;
+`runFromStanding` rechecks its posture and sends Sit directly. Non-standing,
+moving, disconnected, or stale/missing telemetry blocks recording. Loss of
+standing during recording or transcription cancels that capture.
+
+The sit example accepts **sit, set, seat, sit down, set down, seat down** as whole
+utterances. The `set` and `seat` variants are deliberate recognition aliases.
+It rejects sentences containing these words, negation, and multiple commands.
+
+The default stand-first runner (used when the speech recording gate is disabled)
+first sends StopMove and StandUp. Person detection explicitly uses the normal
+Stand button request without StopMove and skips redundant standing requests. It waits at most eight
+seconds for new telemetry: explicit standing mode, body height at least 0.20 m,
+speed below 0.05 m/s, reports no older than one second, and standing reports
+spanning at least 0.4 seconds. It never treats a delay, successful send, or the
+UI's optimistic/fallback mode as standing proof. Stop, emergency stop, loss of standing,
+closing, navigating, backgrounding, or disconnecting cancels the pending motion.
+A successfully sent Sit request is not proof that the physical dog sat; verify on
+the robot. Tests use simulated telemetry and never send hardware commands.
+
+### Go2 bottom drive shortcuts
+
+The three normal bottom-middle controls are **Stand**, **Freewalk**, and
+**Actions**. Freewalk sends the existing FreeWalk API (2045) with `data: true`.
+Resume controls still appears while Stop has paused driving.

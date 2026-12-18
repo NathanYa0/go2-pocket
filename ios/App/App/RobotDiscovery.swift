@@ -119,6 +119,7 @@ public class RobotDiscoveryPlugin: CAPPlugin, CAPBridgedPlugin {
 class PocketViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(RobotDiscoveryPlugin())
+        bridge?.registerPluginInstance(RobotSpeechPlugin())
         webView?.allowsBackForwardNavigationGestures = false
         webView?.scrollView.bounces = false
     }
