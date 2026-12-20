@@ -15,7 +15,7 @@ assert.equal(confirmedStanding({...sample(1),motionMode:'mcf',errorCode:999},1,0
 assert.equal(confirmedStanding({...sample(1),motionMode:'mcf',errorCode:1013},1,0),true);
 function fixture(transform=s=>s, hook=()=>{}) {
  let time=0,available=true;const sent=[];let runner;
- runner=new StandingMotionRunner({available:()=>available,state:()=>transform(sample(time)),send:api=>sent.push({api,time}),now:()=>time,sleep:async ms=>{time+=ms;hook(runner,ms);}});
+ runner=new StandingMotionRunner({available:()=>available,state:()=>transform(sample(time)),send:(api,parameter)=>sent.push({api,time,parameter}),now:()=>time,sleep:async ms=>{time+=ms;hook(runner,ms);}});
  return{runner,sent,disconnect(){available=false;}};
 }
 let f=fixture();await f.runner.run(motion);assert.deepEqual(f.sent.map(s=>s.api),[1003,1004,1009]);assert.ok(f.sent[2].time>=500);
@@ -40,3 +40,9 @@ assert.deepEqual(f.sent.map(s=>s.api),[1004,1016],'normal Stand command without 
 f=fixture();await f.runner.run(PERSON_GREETING,100,normalStand);assert.deepEqual(f.sent.map(s=>s.api),[1016],'do not re-stand an already standing dog');
 f=fixture();await assert.rejects(f.runner.run(PERSON_GREETING,100,{...normalStand,beforeMotion:async()=>{f.runner.cancel();}}),/cancelled/);assert.equal(f.sent.length,0);
 console.log('PASS: person greeting uses normal Stand without StopMove, skips redundant Stand, settles 0.1s, voices before paw, and cancels during audio');
+const flip={name:'backflip',apiId:2043,parameter:'{"data":true}'};
+f=fixture();await f.runner.run(flip,100,normalStand);
+assert.equal(f.sent.length,1);assert.equal(f.sent[0].api,2043);assert.equal(f.sent[0].parameter,'{"data":true}');assert.ok(f.sent[0].time>=600);
+f=fixture(s=>s,runner=>runner.cancel());await assert.rejects(f.runner.run(flip,100,normalStand),/cancelled/);assert.equal(f.sent.length,0);
+f=fixture(s=>({...s,mode:10}));await assert.rejects(f.runner.run(flip,100,normalStand),/not confirmed/);assert.ok(!f.sent.some(s=>s.api===2043));
+console.log('PASS: backflip uses existing 2043 payload only after standing confirmation; Stop and missing standing block it');

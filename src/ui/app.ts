@@ -1,9 +1,12 @@
+import { matchTimedVoiceCommand } from './timed-voice-commands';
+import { openNotebookPanel } from './components/notebook-panel';
 import { StandingStop } from './standing-stop';
 import { StandingMotionRunner, matchSpeechMotion, confirmedStanding, SPEECH_MOTIONS, PERSON_GREETING, type StandingTelemetry } from './speech-motions';
 import { REQUIRE_STANDING_FOR_SPEECH } from './speech-settings';
 import { PersonGreetingAudio } from './person-greeting-audio';
 import { openPersonDetectionPanel } from './components/person-detection-panel';
-import { openVoiceCommandPanel } from './components/voice-command-panel';
+import { openVoiceCommandPanel, recordTimedWords } from './components/voice-command-panel';
+import { NotebookWalkRunner } from './notebook-walk';
 import { DRIVE_SPEED_KEY, driveSpeedPercent, loadDriveSpeed, scaleDriveInput } from './drive-speed';
 import { rememberRobotAddress } from '../connection/auto-discovery';
 import { renderHome, renderTools } from '../mobile/home';
@@ -109,6 +112,7 @@ export class App {
   private mobileJoysticks: Joystick[] = [];
 
   mobileSuspend(reason: 'background' | 'navigation' = 'navigation'): void {
+    const closeNotebook = this.closeNotebookPanel; this.closeNotebookPanel = null; closeNotebook?.();
     this.standingMotionRunner?.cancel();
     this.mappingPage?.cancelAnchorReturn();
     // Native file pickers take focus. Keep only that idle picker alive;
@@ -217,6 +221,7 @@ export class App {
   private resumeStandingButton: HTMLButtonElement | null = null;
   private closeVoicePanel: (() => void) | null = null;
   private closePersonPanel: (() => void) | null = null;
+  private closeNotebookPanel: (() => void) | null = null;
   private personSittingAt = -Infinity;
   private standingMotionRunner: StandingMotionRunner | null = null;
   private standingTelemetry: StandingTelemetry | null = null;
@@ -578,6 +583,12 @@ export class App {
       this.resumeStandingButton = resume;
       quick.appendChild(resume);
     }
+    if (import.meta.env.DEV && cloudApi.connectFamily === 'Go2') {
+      const notebook = document.createElement('button');
+      notebook.textContent = 'Notebook';
+      notebook.onclick = () => this.showNotebook();
+      quick.appendChild(notebook);
+    }
     this.controlUi.appendChild(quick);
 
     const maps = document.createElement('button');
@@ -659,6 +670,7 @@ export class App {
     this.actionBar = new ActionBar(w2, (action) => {
       if (action.localAction === 'communication') { void this.showCommunication(); return; }
       if (action.localAction === 'voice') { this.showVoiceCommands(); return; }
+      if (action.localAction === 'timed-voice') { this.showVoiceCommands(true); return; }
       if (action.localAction === 'person') { this.showPersonDetection(); return; }
       if (action.localAction === 'parrot') { this.showParrot(); return; }
       this.parrot?.cancel();
@@ -2582,6 +2594,74 @@ export class App {
     } finally { this.openingCommunication = false; }
   }
 
+  private showNotebook(): void {
+    this.closeNotebookPanel?.();
+    this.mobileSuspend();
+    this.stopJoystickLoop(false);
+    this.setActiveInputSource(null);
+    const handler = this.dataHandler;
+    const available = () => !preview && cloudApi.connectFamily === 'Go2' && !!handler
+      && handler === this.dataHandler && this.webrtc?.channel?.readyState === 'open'
+      && this.currentScreen === 'control' && !this.isEmergencyStopped();
+    const runner = this.createStandingMotionRunner(available);
+    const walker = new NotebookWalkRunner({
+      available,
+      stand: () => runner.run({name:'stand',apiId:SPORT_CMD.StandUp},0,
+        {haltFirst:false,skipStandIfAlreadyStanding:true,standOnly:true}),
+      freeWalk: () => {
+        if (!available() || this.publishRequestLogged(RTC_TOPIC.SPORT_MOD, SPORT_CMD.FreeWalk, '{"data":true}', {label:'Notebook walk mode'}) === undefined)
+          throw new Error('Could not request Free Walk.');
+      },
+      send: ly => {
+        if (!available()) throw new Error('Robot disconnected or stopped.');
+        handler!.publish(RTC_TOPIC.WIRELESS_CONTROLLER, {lx:0,ly,rx:0,ry:0,keys:0});
+      },
+      halt: () => {
+        // Zero the original connection, never a replacement robot's connection.
+        if (handler === this.dataHandler && this.webrtc?.channel?.readyState === 'open') {
+          handler?.publish(RTC_TOPIC.WIRELESS_CONTROLLER, {lx:0,ly:0,rx:0,ry:0,keys:0});
+          this.publishRequestLogged(RTC_TOPIC.SPORT_MOD, SPORT_CMD.StopMove, '{}', {label:'Notebook walk finished'});
+        }
+      },
+    });
+    this.closeNotebookPanel = openNotebookPanel({
+      available, stream: () => this.videoStream,
+      standing: () => confirmedStanding(this.standingTelemetry, performance.now(), -Infinity),
+      cancel: () => { runner.cancel(); walker.cancel(); this.closeVoicePanel?.(); this.closeVoicePanel = null; },
+      stop: () => this.stopRobot(),
+      motion: async (action, seconds) => {
+        if (action === 'walk_forward' || action === 'walk_backward') {
+          await walker.run(action === 'walk_forward' ? 'forward' : 'backward', seconds ?? 1);
+          return;
+        }
+        if (action === 'wait_for_words') {
+          const recording = recordTimedWords({
+            available,
+            standing: () => confirmedStanding(this.standingTelemetry, performance.now(), -Infinity),
+            stream: () => {
+              const stream = this.audioEl?.srcObject;
+              if (!(stream instanceof MediaStream)) throw new Error('Dog microphone unavailable.');
+              return stream;
+            },
+            cancelMotion: () => runner.cancel(),
+            stop: () => this.stopRobot(),
+          }, seconds);
+          this.closeVoicePanel = recording.close;
+          try { return await recording.result; }
+          finally {
+            if (this.closeVoicePanel === recording.close) this.closeVoicePanel = null;
+            recording.close();
+          }
+        }
+        const api = ({ stand: SPORT_CMD.StandUp, sit: SPORT_CMD.Sit,
+          shake: SPORT_CMD.Hello, laydown: SPORT_CMD.StandDown, backflip: SPORT_CMD.BackFlip } as Record<string, number>)[action];
+        if (api === undefined) throw new Error('Unsupported notebook action');
+        await runner.run({ name: action, apiId: api, parameter: action === 'backflip' ? '{"data":true}' : undefined }, action === 'stand' ? 0 : 100,
+          { haltFirst: false, skipStandIfAlreadyStanding: true, standOnly: action === 'stand' });
+      },
+    });
+  }
+
   /** The normal Stand button and automation use exactly this same request. */
   private requestStand(): number | undefined {
     return this.publishRequestLogged(RTC_TOPIC.SPORT_MOD, SPORT_CMD.StandUp, '{}', { label: 'Stand' });
@@ -2590,10 +2670,10 @@ export class App {
   private createStandingMotionRunner(available: () => boolean): StandingMotionRunner {
     return new StandingMotionRunner({
       available, state: () => this.standingTelemetry,
-      send: api => {
+      send: (api, parameter) => {
         if (!available()) throw new Error('Robot unavailable or controls stopped.');
         const id = api === SPORT_CMD.StandUp ? this.requestStand()
-          : this.publishRequestLogged(RTC_TOPIC.SPORT_MOD, api, '{}', { label: 'Stand before motion' });
+          : this.publishRequestLogged(RTC_TOPIC.SPORT_MOD, api, parameter ?? '{}', { label: 'Stand before motion' });
         if (id === undefined) throw new Error('Motion request could not be sent.');
       },
     });
@@ -2680,14 +2760,14 @@ export class App {
     });
   }
 
-  private showVoiceCommands(): void {
+  private showVoiceCommands(timed = false): void {
     this.mobileSuspend();
     const handler = this.dataHandler;
     const available = () => !preview && cloudApi.connectFamily === 'Go2' && !!handler && handler === this.dataHandler && this.webrtc?.channel?.readyState === 'open' && this.currentScreen === 'control' && !this.isEmergencyStopped();
     const runner = this.createStandingMotionRunner(available);
     this.standingMotionRunner = runner;
     this.closeVoicePanel = openVoiceCommandPanel({
-      available,
+      timed, available,
       standing: () => available() && confirmedStanding(this.standingTelemetry, performance.now(), -Infinity),
       cancelMotion: () => runner.cancel(),
       stop: () => this.stopRobot(),
@@ -2697,11 +2777,11 @@ export class App {
         if (id === undefined) throw new Error('Stand request could not be sent.');
       },
       motion: async text => {
-        const motion = matchSpeechMotion(text);
+        const motion = timed ? matchTimedVoiceCommand(text) : matchSpeechMotion(text);
         if (!motion) return 'No matching motion command. Nothing sent.';
         if (REQUIRE_STANDING_FOR_SPEECH) runner.runFromStanding(motion);
         else await runner.run(motion);
-        return 'Standing confirmed; sit requested. Check the dog to confirm it sat.';
+        return `Standing confirmed; ${motion.name} requested. Check the dog to confirm the motion.`;
       },
       stream: () => {
         const stream = this.audioEl?.srcObject;
@@ -3010,6 +3090,7 @@ export class App {
   // ── Robot Commands ──
 
   private stopRobot(): void {
+    const closeNotebook = this.closeNotebookPanel; this.closeNotebookPanel = null; closeNotebook?.();
     if (preview || cloudApi.connectFamily !== 'Go2') return;
     if (this.emergencyStopped) { this.notifyEstopBlocked(); return; }
     const connected = !!this.dataHandler && this.webrtc?.channel?.readyState === 'open';
@@ -3035,6 +3116,7 @@ export class App {
   }
 
   private sendStop(active: boolean): void {
+    if (active) { this.closeNotebookPanel?.(); this.closeNotebookPanel = null; }
     this.emergencyStopped = active;
     if (!active) return;
     this.standingMotionRunner?.cancel();

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-const { outputFiles } = await build({ entryPoints:['src/ui/components/voice-command-panel.ts'], bundle:true, define:{'import.meta.url':JSON.stringify('file:///test/panel.js')}, platform:'node', format:'esm', write:false, plugins:[{name:'fake-recorder',setup(b){b.onResolve({filter:/native-speech$/},()=>({path:'native',namespace:'native'}));b.onLoad({filter:/.*/,namespace:'native'},()=>({contents:'export async function nativeSpeechSupported(){return globalThis.nativeSupport||false} export class NativeSpeechSession {constructor(text,error,final){this.text=text;this.error=error;this.final=final;globalThis.nativeSession=this;}async start(){}push(){}async finish(){globalThis.nativeFinishCalls=(globalThis.nativeFinishCalls||0)+1;return globalThis.nativeText||"hello robot";}cancel(){this.cancelled=true;}}',loader:'js'}));b.onResolve({filter:/audio-recorder$/},()=>({path:'recorder',namespace:'fake'}));b.onLoad({filter:/.*/,namespace:'fake'},()=>({contents:`export class AudioRecorder { async start() {} takeSignificantSound(){ const x=!this.heard; this.heard=true; return x; } async stop(){ return globalThis.shortRecording?null:new ArrayBuffer(32044); } destroy(){} }`,loader:'js'}));}}] });
-const {openVoiceCommandPanel}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].text).toString('base64'));
+const { outputFiles } = await build({ entryPoints:['src/ui/components/voice-command-panel.ts'], bundle:true, define:{'import.meta.url':JSON.stringify('file:///test/panel.js')}, platform:'node', format:'esm', write:false, plugins:[{name:'fake-recorder',setup(b){b.onResolve({filter:/native-speech$/},()=>({path:'native',namespace:'native'}));b.onLoad({filter:/.*/,namespace:'native'},()=>({contents:'export async function nativeSpeechSupported(){return globalThis.nativeSupport||false} export class NativeSpeechSession {constructor(text,error,final){this.text=text;this.error=error;this.final=final;globalThis.nativeSession=this;}async start(){}push(){}async pushRecording(samples){globalThis.batchSamples=samples.length;}async finish(){globalThis.nativeFinishCalls=(globalThis.nativeFinishCalls||0)+1;return globalThis.nativeText||"hello robot";}cancel(){this.cancelled=true;}}',loader:'js'}));b.onResolve({filter:/audio-recorder$/},()=>({path:'recorder',namespace:'fake'}));b.onLoad({filter:/.*/,namespace:'fake'},()=>({contents:`export class AudioRecorder { async start() {} takeSignificantSound(){ const x=!this.heard; this.heard=true; return x; } async stop(){ return globalThis.shortRecording?null:new ArrayBuffer(32044); } destroy(){} }`,loader:'js'}));}}] });
+const {openVoiceCommandPanel,recordTimedWords}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].text).toString('base64'));
 let now=0, id=0; const timers=new Map();
 globalThis.setTimeout=(fn,ms)=>{timers.set(++id,{fn,at:now+ms});return id};
 globalThis.clearTimeout=id=>timers.delete(id); Date.now=()=>now;
@@ -13,7 +13,7 @@ class Element { checked=false; disabled=false; textContent=''; children=new Map(
 globalThis.document={hidden:false,createElement(){dialog=new Element();return dialog},body:{appendChild(){}},addEventListener(){},removeEventListener(){}};
 globalThis.window={addEventListener(){},removeEventListener(){}};
 globalThis.Worker=class { constructor(){worker=this} postMessage(msg){this.last=msg} terminate(){this.terminated=true} reply(data){this.onmessage({data})} };
-async function fixture(useNative=false, enableMotion=false, standing=true){globalThis.nativeSupport=useNative;let available=true, standRequests=0;const sent=[];const close=openVoiceCommandPanel({stream:()=>({getAudioTracks:()=>[{readyState:'live',enabled:true}]}),available:()=>available,standing:()=>standing&&available,motion:enableMotion?async text=>{sent.push(text);return "sit requested";}:undefined,cancelMotion:()=>{},stand:()=>{standRequests++;}});const el=q=>dialog.querySelector(q);await flush();if(!useNative){assert.equal(worker.last.type,'load');worker.reply({type:'ready'});}return {sent,close,el,get standRequests(){return standRequests;},disconnect(){available=false},sit(){standing=false},stand(){standing=true}}}
+async function fixture(useNative=false, enableMotion=false, standing=true, timed=false){globalThis.nativeSupport=useNative;let available=true, standRequests=0;const sent=[];const close=openVoiceCommandPanel({timed,stream:()=>({getAudioTracks:()=>[{readyState:'live',enabled:true}]}),available:()=>available,standing:()=>standing&&available,motion:enableMotion?async text=>{sent.push(text);return "sit requested";}:undefined,cancelMotion:()=>{},stand:()=>{standRequests++;}});const el=q=>dialog.querySelector(q);await flush();if(!useNative){assert.equal(worker.last.type,'load');worker.reply({type:'ready'});}return {sent,close,el,get standRequests(){return standRequests;},disconnect(){available=false},sit(){standing=false},stand(){standing=true}}}
 async function capture(f){const previous=worker.last;const pending=f.el('[data-listen]').onclick();await flush();await tick(2500);assert.equal(f.el('[data-listen]').textContent,'Stop recording');assert.equal(worker.last,previous,'silence does not stop recording');await f.el('[data-listen]').onclick();await flush();assert.equal(worker.last.type,'transcribe');return {pending}}
 let f=await fixture();let c=await capture(f);worker.reply({type:'text',text:'sit'});await c.pending;assert.equal(f.el('[data-text]').textContent,'sit');assert.deepEqual(f.sent,[]);assert.equal(f.el('[data-listen]').disabled,false);
 c=await capture(f);worker.reply({type:'text',text:'This is a full sentence.'});await c.pending;assert.equal(f.el('[data-text]').textContent,'This is a full sentence.');assert.deepEqual(f.sent,[]);f.close();
@@ -36,3 +36,42 @@ f=await fixture(true,true);recording=f.el('[data-listen]').onclick();await flush
 f=await fixture(false,true);c=await capture(f);const pendingWorker=worker;f.sit();await tick(200);pendingWorker.reply({type:'text',text:'sit'});await c.pending;assert.deepEqual(f.sent,[]);f.close();
 assert.equal(timers.size,0);
 console.log('PASS: live command runs once without final wait; Stand button cancels recording; red standing gate; recording blocked until standing; posture loss cancels recording and pending transcription');
+
+// Timed recording never acts on a partial result and does not end early.
+globalThis.nativeText='please SIT down';
+f=await fixture(true,true,true,true);
+assert.equal(f.el('[data-duration]').value,'3');
+recording=f.el('[data-listen]').onclick();await flush();
+assert.equal(f.el('[data-duration]').disabled,true);
+await tick(2999);assert.deepEqual(f.sent,[]);assert.equal(f.el('[data-listen]').textContent,'Cancel recording');
+await tick(1);await recording;
+assert.deepEqual(f.sent,['please SIT down']);assert.ok(globalThis.batchSamples>0);
+assert.equal(f.el('[data-duration]').disabled,false);f.close();
+
+f=await fixture(false,true,true,true);f.el('[data-duration]').value='5';
+recording=f.el('[data-listen]').onclick();await flush();await tick(4900);
+assert.equal(worker.last.type,'load');assert.deepEqual(f.sent,[]);
+await tick(100);assert.equal(worker.last.type,'transcribe');
+worker.reply({type:'text',text:'situation'});await recording;assert.deepEqual(f.sent,['situation']);
+worker.reply({type:'text',text:'sit'});assert.deepEqual(f.sent,['situation'],'no duplicate motion');f.close();
+
+for(const value of ['0','61','-1','NaN','1.5','']) {
+  f=await fixture(true,true,true,true);f.el('[data-duration]').value=value;
+  await f.el('[data-listen]').onclick();assert.deepEqual(f.sent,[]);
+  assert.match(f.el('[aria-live=polite][role=status]').textContent,/1 to 60/);f.close();
+}
+f=await fixture(true,true,true,true);recording=f.el('[data-listen]').onclick();await flush();await tick(500);
+await f.el('[data-listen]').onclick();await recording;await tick(4000);assert.deepEqual(f.sent,[]);f.close();
+f=await fixture(true,true,true,true);recording=f.el('[data-listen]').onclick();await flush();await tick(500);
+f.el('[data-stop]').onclick();await recording;await tick(4000);assert.deepEqual(f.sent,[]);f.close();
+f=await fixture(true,true,true,true);recording=f.el('[data-listen]').onclick();await flush();f.sit();await tick(200);await recording;assert.deepEqual(f.sent,[]);f.close();
+assert.equal(timers.size,0);
+console.log('PASS: timed recording defaults to 3 seconds; custom durations; full-clip native and worker transcription; no early/duplicate motion; invalid times and Stop/Cancel/posture cancellation');
+
+globalThis.nativeSupport=true;globalThis.nativeText='please sit';let automaticMotion=0;
+let timedCapture=recordTimedWords({stream:()=>({getAudioTracks:()=>[{readyState:'live',enabled:true}]}),available:()=>true,standing:()=>true,motion:async()=>{automaticMotion++;return 'bad';}},3);
+await flush();await tick(2999);assert.equal(automaticMotion,0);await tick(1);
+assert.equal(await timedCapture.result,'please sit');assert.equal(automaticMotion,0,'notebook capture returns words; student code chooses motion');
+timedCapture=recordTimedWords({stream:()=>({getAudioTracks:()=>[{readyState:'live',enabled:true}]}),available:()=>true,standing:()=>true},3);
+const cancelledCapture=assert.rejects(timedCapture.result,/cancelled/);await flush();timedCapture.close();await cancelledCapture;assert.equal(timers.size,0);
+console.log('PASS: notebook timed recorder returns text without automatic motion and rejects cancelled captures');

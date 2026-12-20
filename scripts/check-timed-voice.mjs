@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
+const {outputFiles}=await build({entryPoints:['src/ui/timed-voice-commands.ts'],bundle:true,format:'esm',platform:'node',write:false});
+const {matchTimedVoiceCommand,recordingSeconds,DEFAULT_RECORD_SECONDS}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].text).toString('base64'));
+assert.equal(DEFAULT_RECORD_SECONDS,3);
+for(const text of ['sit','SIT','please sit down','sitting','situation',"don't sit"]) assert.equal(matchTimedVoiceCommand(text)?.name,'sit');
+for(const text of ['stand','shake','', 'seat', 'set']) assert.equal(matchTimedVoiceCommand(text),undefined);
+const rules=[{name:'shake',contains:['shake'],apiId:1016},{name:'sit',contains:['sit','seat'],apiId:1009}];
+assert.equal(matchTimedVoiceCommand('please shake then sit',rules)?.name,'shake','first rule wins once');
+assert.equal(matchTimedVoiceCommand('please take a seat',rules)?.name,'sit');
+assert.equal(matchTimedVoiceCommand('anything',[{name:'bad',contains:[''],apiId:1009}]),undefined);
+for(const n of ['1','3','60']) assert.equal(recordingSeconds(n),Number(n));
+for(const n of ['','0','-2','61','Infinity','abc','1.5']) assert.throws(()=>recordingSeconds(n));
+console.log('PASS: explicit contains matching, extension rules, optional aliases, priority and recording-time bounds');

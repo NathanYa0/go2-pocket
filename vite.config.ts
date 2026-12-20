@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite';
+import { notebookPlugin } from './scripts/notebook-broker.mjs';
 import { mappingPlugin } from './src/mapping-plugin';
 import { robotProxyPlugin } from './src/proxy-plugin';
 
@@ -7,7 +8,7 @@ export default defineConfig({
   build: {
     outDir: 'dist',
   },
-  plugins: [robotProxyPlugin(), mappingPlugin()],
+  plugins: [robotProxyPlugin(), mappingPlugin(), notebookPlugin()],
   server: {
     fs: { deny: ['**/.env', '**/.env.*', '**/*.{crt,pem}', '**/.git/**', '**/output/**', '**/vendor/**', '**/integrations/**'] },
     // Single unified WebSocket upgrade proxy for the BLE backend

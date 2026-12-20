@@ -55,6 +55,19 @@ export class NativeSpeechSession {
       if (!this.cancelled && !this.failure && this.final === null) await plugin.append({session:this.id,pcm});
     }).catch(error => this.failed(error instanceof Error ? error : new Error(String(error)))).finally(() => { this.queued--; });
   }
+  /** Feed an entire timed recording after capture, without overflowing the
+   * live stream's queue. Recognition sees the complete clip, not an early
+   * partial result. Stop/cancel interrupts between chunks. */
+  async pushRecording(samples: Int16Array): Promise<void> {
+    for (let offset = 0; offset < samples.length; offset += 1600) {
+      if (this.cancelled) throw new Error('Recording cancelled.');
+      if (this.failure) throw this.failure;
+      if (this.final !== null) throw new Error('Speech recognition ended before the whole recording was processed. Please retry.');
+      this.push(samples.subarray(offset, offset + 1600));
+      await this.chain;
+    }
+    if (this.failure) throw this.failure;
+  }
   async finish(): Promise<string> {
     this.enqueue(this.pending.splice(0));
     await this.chain;

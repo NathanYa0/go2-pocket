@@ -1,7 +1,8 @@
 import { SPORT_CMD } from '../protocol/topics';
 
 /**
- * DEVELOPER ENTRY POINT: map a recognized utterance to a motion here.
+ * LIVE VOICE TO TEXT: map an exact recognized utterance to a motion here.
+ * The separate timed-recording button uses timed-voice-commands.ts instead.
  *
  * To add motion X/Y:
  * 1. Add one named entry with explicit whole-utterance aliases and its SPORT_CMD.
@@ -28,14 +29,14 @@ export const SPEECH_MOTIONS = [
   { name: 'sit', aliases: ['sit', 'set', 'seat', 'sit down', 'set down', 'seat down'], apiId: SPORT_CMD.Sit },
 ] as const;
 export type SpeechMotion = (typeof SPEECH_MOTIONS)[number];
-export interface MotionDefinition { name: string; apiId: number }
+export interface MotionDefinition { name: string; apiId: number; parameter?: string }
 /**
  * CAMERA ACTION: change name + apiId here to replace the person greeting.
  * Current Hello (1016) is the standard paw/Shake Hand motion on this dog.
  * Example replacement: { name: 'sit', apiId: SPORT_CMD.Sit } makes it stand
  * first, then sit when a person is detected. This does not add a voice command.
  * Use an existing SPORT_CMD confirmed for this model; the app runner sends an
- * empty {} payload, so parameterized actions need explicit runner support.
+ * empty {} payload by default; set parameter for an action that requires one.
  * Also update greeting labels in app.ts/person-detection-panel.ts and the
  * expected motion in check-speech-motions.mjs. Keep standing/cancel checks.
  */
@@ -65,7 +66,7 @@ export function confirmedStanding(state: StandingTelemetry | null, now: number, 
 interface Dependencies {
   available(): boolean;
   state(): StandingTelemetry | null;
-  send(apiId: number): void;
+  send(apiId: number, parameter?: string): void;
   now?(): number;
   sleep?(ms: number): Promise<void>;
 }
@@ -81,9 +82,10 @@ export class StandingMotionRunner {
     if (!this.deps.available() || !confirmedStanding(this.deps.state(), now, -Infinity)) {
       throw new Error('Standing is no longer confirmed. Motion was not sent.');
     }
-    this.deps.send(motion.apiId);
+    this.deps.send(motion.apiId, motion.parameter);
   }
   async run(motion: MotionDefinition, standingDelayMs = 0, options: {
+    standOnly?: boolean;
     haltFirst?: boolean;
     skipStandIfAlreadyStanding?: boolean;
     beforeMotion?: () => Promise<void>;
@@ -128,7 +130,7 @@ export class StandingMotionRunner {
                 }
               }
               check();
-              this.deps.send(motion.apiId);
+              if (!options.standOnly) this.deps.send(motion.apiId, motion.parameter);
               return;
             }
           }

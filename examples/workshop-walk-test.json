@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "Slow forward and backward test",
+  "steps": [
+    { "action": "walk_forward", "seconds": 1 },
+    { "action": "stop" },
+    { "action": "walk_backward", "seconds": 1 },
+    { "action": "stop" }
+  ]
+}

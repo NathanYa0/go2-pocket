@@ -30,3 +30,11 @@ const failing=new NativeSpeechSession(()=>{},error=>errors.push(error),()=>{});
 await failing.start();listener({session,error:'permission failed'});
 await assert.rejects(failing.finish(),/permission failed/);failing.cancel();
 console.log('PASS: native PCM preserves first/last samples, flushes in order, shows partial/final text, ignores stale sessions and handles cancellation/errors');
+
+const batch=new NativeSpeechSession(()=>{},error=>errors.push(error),()=>{});
+await batch.start();const before=packets.length;
+const clip=new Int16Array(48000);clip[0]=12;clip[clip.length-1]=-321;
+await batch.pushRecording(clip);assert.equal(await batch.finish(),'hello robot');
+const batchPCM=Buffer.concat(packets.slice(before).map(p=>Buffer.from(p.pcm,'base64')));
+assert.equal(batchPCM.length,96000);assert.equal(batchPCM.readInt16LE(0),12);assert.equal(batchPCM.readInt16LE(95998),-321);batch.cancel();
+console.log('PASS: full 3-second recordings feed native recognition in order without overflowing the live PCM queue');
