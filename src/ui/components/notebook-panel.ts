@@ -11,18 +11,23 @@ interface Options {
  * resumes an old notebook. No command can bypass Pocket's standing/Stop gates. */
 export function openNotebookPanel(options: Options): () => void {
   const dialog = document.createElement('dialog');
-  dialog.className = 'parrot-panel';
+  dialog.className = 'parrot-panel notebook-panel';
   dialog.innerHTML = `<h2>Notebook control</h2>
-    <p>Connect the dog on this laptop, then let one notebook control it. Keep this window visible.</p>
+    <div class="notebook-buttons">
+      <button data-stop>STOP PROGRAM</button>
+      <button data-enable>Enable notebook control</button>
+    </div>
+    <p data-status role="status">Press Enable when a mentor is ready.</p>
+    <p>Keep Pocket visible beside Terminal. Click Enable, then run your script in Terminal.</p>
+    <p><strong>To stop: click STOP PROGRAM or press Space / Escape with Pocket focused.</strong> This stops walking and blocks further commands from this script session. In Terminal, Control+C also cancels the example script.</p>
     <p>Supported: stand, sit, shake, laydown, stop, short forward/backward walks (0.1–3 seconds), timed voice recording, and detecting any person.</p>
+    <details><summary>Optional: backflips</summary>
     <label><input data-backflip type="checkbox"> Allow backflips for this session</label>
     <p>Enable only after confirming Back Flip works on this dog's model and firmware, with clear space and a mentor holding the remote. Stop cannot guarantee aborting an airborne flip.</p>
-    <p data-status role="status">Press Enable when a mentor is ready.</p>
+    </details>
     <p data-words-done role="status" hidden style="padding:16px;background:#164a31;color:white;border:2px solid #74e8a3;border-radius:12px;font-size:20px"></p>
-    <video muted playsinline style="width:100%;max-height:200px"></video>
-    <p data-person>Person detector is off.</p>
-    <button data-enable>Enable notebook control</button>
-    <button data-stop>STOP and close</button>`;
+    <video hidden muted playsinline style="width:100%;max-height:200px"></video>
+    <p data-person>Person detector is off.</p>`;
   const status = dialog.querySelector<HTMLElement>('[data-status]')!;
   const wordsDone = dialog.querySelector<HTMLElement>('[data-words-done]')!;
   let wordsDoneTimer: ReturnType<typeof setTimeout> | undefined;
@@ -62,9 +67,14 @@ export function openNotebookPanel(options: Options): () => void {
     if (!hadSession) options.stop();
     document.removeEventListener('visibilitychange', visibility);
     window.removeEventListener('pagehide', close);
+    document.removeEventListener('keydown', stopKey, true);
     dialog.close(); dialog.remove();
   };
   const visibility = () => { if (document.hidden) close(); };
+  const stopKey = (event: KeyboardEvent) => {
+    if (event.code !== 'Space' && event.key !== 'Escape') return;
+    event.preventDefault(); event.stopImmediatePropagation(); close();
+  };
   const fail = (message: string) => { halt(); status.textContent = message + ' Close, resume controls, and enable a new session.'; };
   const poll = async () => {
     if (!active || closed) return;
@@ -130,6 +140,7 @@ export function openNotebookPanel(options: Options): () => void {
       void poll();
       const stream = options.stream();
       if (!stream) { personStatus.textContent = 'No dog video. Person events unavailable.'; return; }
+      video.hidden = false;
       video.srcObject = stream;
       await video.play();
       if (!active || closed) return;
@@ -152,6 +163,7 @@ export function openNotebookPanel(options: Options): () => void {
   dialog.querySelector<HTMLButtonElement>('[data-stop]')!.onclick = close;
   dialog.oncancel = event => { event.preventDefault(); close(); };
   document.addEventListener('visibilitychange', visibility);
+  document.addEventListener('keydown', stopKey, true);
   window.addEventListener('pagehide', close);
   document.body.appendChild(dialog); dialog.showModal();
   return close;

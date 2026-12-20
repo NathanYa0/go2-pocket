@@ -13,7 +13,7 @@ function fixture(hook=()=>{}) {
 for(const direction of ['forward','backward']) {
  const f=fixture();await f.walker.run(direction,1);
  const moves=f.calls.filter(x=>x[0]==='move');
- assert.equal(moves.length,20);assert.ok(moves.every(x=>x[2]===(direction==='forward'?.12:-.12)));
+ assert.equal(moves.length,20);assert.ok(moves.every(x=>x[2]===(direction==='forward'?1:-1)));
  assert.deepEqual(f.calls.slice(0,2).map(x=>x[0]),['stand','mode']);
  assert.deepEqual(f.calls.at(-1),['halt',1300]);
 }

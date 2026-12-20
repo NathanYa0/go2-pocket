@@ -8,6 +8,12 @@ interface Options {
   prepare(): Promise<void>;
   greet(): Promise<string | void>;
   cancelPrepare(): void;
+  program?: {
+    detected(): void;
+    failed(message: string): void;
+    closed(): void;
+    ready(): void;
+  };
 }
 
 /** One greeting per run; Stand/Stop/Close cancel pending posture and greeting work. */
@@ -24,6 +30,11 @@ export function openPersonDetectionPanel(options: Options): () => void {
     <p data-result aria-live="polite">No greeting detected yet.</p>
     <div class="parrot-buttons"><button data-start>Start detection</button><button data-pause disabled>Stop detection &amp; stand</button><button data-close>Close</button></div>`;
   const get = <T extends Element>(q: string) => dialog.querySelector<T>(q)!;
+  if (options.program) {
+    const paragraphs = dialog.querySelectorAll('p');
+    paragraphs[1].textContent = 'Sitting is confirmed. Watching for a person for the time specified in your program.';
+    paragraphs[2].textContent = 'The first person detected runs your program response immediately.';
+  }
   const video = get<HTMLVideoElement>('[data-camera]');
   video.muted = true;
   const status = get<HTMLElement>('[data-status]');
@@ -44,13 +55,14 @@ export function openPersonDetectionPanel(options: Options): () => void {
     video.pause(); video.srcObject = null; // Never stop the shared robot tracks.
     start.disabled = false; pause.disabled = true;
   };
-  const fail = (message: string) => { cancel(); status.textContent = message; };
+  const fail = (message: string) => { cancel(); status.textContent = message; options.program?.failed(message); };
   const close = () => {
     if (closed) return;
     closed = true; cancel();
     document.removeEventListener('visibilitychange', visibility);
     window.removeEventListener('pagehide', close);
     dialog.close(); dialog.remove();
+    options.program?.closed();
   };
   const visibility = () => { if (document.hidden) close(); };
   const live = () => options.available() && video.srcObject === options.stream()
@@ -90,10 +102,10 @@ export function openPersonDetectionPanel(options: Options): () => void {
 
   start.onclick = async () => {
     if (closed || running) return;
-    if (!options.available()) { status.textContent = 'Connect to Go2 and resume controls first.'; return; }
+    if (!options.available()) { fail('Connect to Go2 and resume controls first.'); return; }
     const stream = options.stream();
     if (!stream?.getVideoTracks().some(track => track.readyState === 'live')) {
-      status.textContent = 'Dog camera unavailable. Reconnect with video enabled.'; return;
+      fail('Dog camera unavailable. Reconnect with video enabled.'); return;
     }
     running = true; start.disabled = true; pause.disabled = false;
     options.cancelPrepare(); // Stop/restore the previous greeting audio before a new run.
@@ -116,6 +128,7 @@ export function openPersonDetectionPanel(options: Options): () => void {
         if (data.type === 'ready') {
           clearTimeout(loadTimer); ready = true;
           status.textContent = 'Ready. Waiting for sitting and a person in the dog’s view.';
+          options.program?.ready();
           return;
         }
         if (data.type !== 'result' || data.id !== frameId || !busy) return;
@@ -124,7 +137,13 @@ export function openPersonDetectionPanel(options: Options): () => void {
         const eligible = !!live() && options.sitting() && !document.hidden && fresh;
         if (!eligible) { presence.reset(); return; }
         status.textContent = data.people ? `Person visible (${data.people}).` : 'Watching for a person.';
-        if (presence.update(data.people > 0, eligible, sentAt)) {
+        if (options.program ? data.people > 0 : presence.update(data.people > 0, eligible, sentAt)) {
+          if (options.program) {
+            result.textContent = 'PERSON DETECTED — running your program response.';
+            cancel(false);
+            options.program.detected();
+            return;
+          }
           count++;
           greeting = true;
           result.textContent = 'Person detected. Confirming standing before Shake Hand…';
@@ -160,5 +179,10 @@ export function openPersonDetectionPanel(options: Options): () => void {
   document.addEventListener('visibilitychange', visibility);
   window.addEventListener('pagehide', close);
   document.body.appendChild(dialog); dialog.showModal();
+  if (options.program) {
+    // Reuse the button's full camera/model lifecycle; the program already sat.
+    start.hidden = pause.hidden = true;
+    start.click();
+  }
   return close;
 }

@@ -1,7 +1,11 @@
 /** Bounded notebook walking on the same controller transport as the joysticks.
- * Input is a small fixed joystick deflection, not a calibrated metres/second.
+ * Input is a fixed joystick deflection, not a calibrated metres/second.
  * Cancellation and expiry stop publishing motion; no delayed tick can restart it.
  */
+// 12% was reported to produce little/no walking on the real robot.
+// Adjust this one value for notebook walks; full input needs supervised validation.
+export const NOTEBOOK_WALK_INPUT = 1.0;
+
 export class NotebookWalkRunner {
   private generation = 0;
   private moving = false;
@@ -37,7 +41,7 @@ export class NotebookWalkRunner {
       this.moving = true;
       const end = now() + seconds * 1000;
       while (now() < end) {
-        check(); this.deps.send(direction === 'forward' ? .12 : -.12);
+        check(); this.deps.send(direction === 'forward' ? NOTEBOOK_WALK_INPUT : -NOTEBOOK_WALK_INPUT);
         await sleep(Math.min(50, Math.max(0, end - now())));
       }
       check();

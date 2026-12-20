@@ -1,5 +1,6 @@
 import { matchTimedVoiceCommand } from './timed-voice-commands';
 import { openNotebookPanel } from './components/notebook-panel';
+import { openProgramPanel } from './components/program-panel';
 import { StandingStop } from './standing-stop';
 import { StandingMotionRunner, matchSpeechMotion, confirmedStanding, SPEECH_MOTIONS, PERSON_GREETING, type StandingTelemetry } from './speech-motions';
 import { REQUIRE_STANDING_FOR_SPEECH } from './speech-settings';
@@ -112,7 +113,8 @@ export class App {
   private mobileJoysticks: Joystick[] = [];
 
   mobileSuspend(reason: 'background' | 'navigation' = 'navigation'): void {
-    const closeNotebook = this.closeNotebookPanel; this.closeNotebookPanel = null; closeNotebook?.();
+    this.closeNotebookPanel?.(reason === 'background');
+    if (reason !== 'background') this.closeNotebookPanel = null;
     this.standingMotionRunner?.cancel();
     this.mappingPage?.cancelAnchorReturn();
     // Native file pickers take focus. Keep only that idle picker alive;
@@ -221,7 +223,7 @@ export class App {
   private resumeStandingButton: HTMLButtonElement | null = null;
   private closeVoicePanel: (() => void) | null = null;
   private closePersonPanel: (() => void) | null = null;
-  private closeNotebookPanel: (() => void) | null = null;
+  private closeNotebookPanel: ((preserveIdle?: boolean) => void) | null = null;
   private personSittingAt = -Infinity;
   private standingMotionRunner: StandingMotionRunner | null = null;
   private standingTelemetry: StandingTelemetry | null = null;
@@ -583,11 +585,12 @@ export class App {
       this.resumeStandingButton = resume;
       quick.appendChild(resume);
     }
-    if (import.meta.env.DEV && cloudApi.connectFamily === 'Go2') {
-      const notebook = document.createElement('button');
-      notebook.textContent = 'Notebook';
-      notebook.onclick = () => this.showNotebook();
-      quick.appendChild(notebook);
+    if (cloudApi.connectFamily === 'Go2') {
+      const program = document.createElement('button');
+      program.textContent = 'Open Program';
+      program.onclick = () => this.showNotebook(true);
+      program.className = 'pocket-program-shortcut';
+      this.controlUi.querySelector('.nav-bar-right')?.prepend(program);
     }
     this.controlUi.appendChild(quick);
 
@@ -2594,7 +2597,7 @@ export class App {
     } finally { this.openingCommunication = false; }
   }
 
-  private showNotebook(): void {
+  private showNotebook(program = false): void {
     this.closeNotebookPanel?.();
     this.mobileSuspend();
     this.stopJoystickLoop(false);
@@ -2624,11 +2627,20 @@ export class App {
         }
       },
     });
-    this.closeNotebookPanel = openNotebookPanel({
+    this.closeNotebookPanel = (program ? openProgramPanel : openNotebookPanel)({
       available, stream: () => this.videoStream,
+      sitting: () => performance.now() - this.personSittingAt < 1000,
       standing: () => confirmedStanding(this.standingTelemetry, performance.now(), -Infinity),
       cancel: () => { runner.cancel(); walker.cancel(); this.closeVoicePanel?.(); this.closeVoicePanel = null; },
-      stop: () => this.stopRobot(),
+      stop: () => {
+        if (!program) { this.stopRobot(); return; }
+        // Keep the result/step log visible after Stop, while the same Stop
+        // latch blocks all further motion. Close the panel to resume controls.
+        const panel = this.closeNotebookPanel;
+        this.closeNotebookPanel = null;
+        try { this.stopRobot(); }
+        finally { this.closeNotebookPanel = panel; }
+      },
       motion: async (action, seconds) => {
         if (action === 'walk_forward' || action === 'walk_backward') {
           await walker.run(action === 'walk_forward' ? 'forward' : 'backward', seconds ?? 1);
@@ -2658,6 +2670,22 @@ export class App {
         if (api === undefined) throw new Error('Unsupported notebook action');
         await runner.run({ name: action, apiId: api, parameter: action === 'backflip' ? '{"data":true}' : undefined }, action === 'stand' ? 0 : 100,
           { haltFirst: false, skipStandIfAlreadyStanding: true, standOnly: action === 'stand' });
+        if (action === 'sit') {
+          // Sending Sit is not completion. In particular, a person already in
+          // view must not cause the next Stand/Shake to interrupt the descent.
+          const sentAt = performance.now();
+          let sittingSince: number | null = null;
+          while (performance.now() - sentAt < 8000) {
+            if (!available()) throw new Error('Sitting cancelled or robot disconnected.');
+            const now = performance.now();
+            if (this.personSittingAt > sentAt && now - this.personSittingAt < 1000) {
+              sittingSince ??= now;
+              if (now - sittingSince >= 400) return;
+            } else sittingSince = null;
+            await new Promise(resolve => setTimeout(resolve, 100));
+          }
+          throw new Error('Go2 did not confirm sitting. Program stopped before the next action.');
+        }
       },
     });
   }

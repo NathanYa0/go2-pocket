@@ -1,5 +1,9 @@
 # Notebook control through Pocket
 
+For **Download for Go2 Pocket → Open Program**, see [Program files](../program-files.md).
+That workflow runs downloaded programs without Jupyter and does not need the
+Notebook bridge below.
+
 Students keep the same Python reaction in simulation and on the real dog:
 
 ```python
@@ -22,7 +26,11 @@ the robot. No Python is uploaded to the robot or executed by Pocket.
    `GO2_POCKET_BRIDGE_FILE` to the absolute path of this repository's
    `output/notebook-bridge.json`. Then create `Go2(sim=False)`.
 5. Run the same reaction cell used in simulation. To stop, use the panel's
-   **STOP and close** or `dog.stop_code()`. Resume controls and explicitly
+   red **STOP PROGRAM**, press **Space / Escape** with Pocket focused, or use
+   `dog.stop_code()`. The example script also handles **Control+C** in Terminal.
+   Stop cancels active walking and revokes the script session, so a loop cannot
+   send another movement command. It does not forcibly terminate Python itself.
+   Resume controls and explicitly
    enable a new session before connecting a new `Go2(sim=False)`.
 
 The JSON file is a local credential, created with owner-only permissions and
@@ -96,7 +104,10 @@ the words contain `laydown` (spaces ignored), it lies down.
 `walk_forward(seconds=1)` and `walk_backward(seconds=1)` work in both backends.
 They accept 0.1–3 seconds and stop automatically without revoking the notebook
 session. Simulation uses 0.2 m/s; hardware uses a fixed small joystick input
-(±0.12), after stationary standing and Free Walk. Physical distance can differ.
+(±1.0, full joystick input), after stationary standing and Free Walk. This is joystick input, not
+metres per second; physical distance can differ. The earlier ±0.12 input was
+reported to produce little/no movement. Validate the increased input with a
+supervised one-second run before using longer durations.
 Completion sends zero controller input and StopMove; Stop/disconnect cancels
 the loop. A broken link can prevent stop delivery. Hardware remains untested.
 

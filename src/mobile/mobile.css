@@ -268,3 +268,15 @@ body[data-screen=mapping] .pocket-tabbar,body[data-screen=mapping] .pocket-previ
 .control-screen .pocket-drive-stop svg {width:24px;height:24px;flex-shrink:0}
 .control-screen .pocket-drive-stop span {font-size:12px;line-height:14px;font-weight:800}
 .pocket-quick-actions button[hidden] {display:none!important}
+.notebook-panel .notebook-buttons {position:sticky;top:0;z-index:1;display:flex;flex-wrap:wrap;gap:8px;padding:8px 0;background:var(--pocket-surface,#fff)}
+.notebook-panel .notebook-buttons button {flex:1;min-width:140px}
+.notebook-panel [data-enable] {background:var(--pocket-accent,#194e55);color:var(--pocket-on-accent,#fff)}
+.notebook-panel [data-stop] {background:#b42d30;color:#fff;font-weight:800;min-height:56px;border:2px solid #851c20}
+.notebook-panel label {flex-direction:row;align-items:center}
+.notebook-panel input[type=checkbox] {width:22px;height:22px;min-height:22px;flex:none}
+.notebook-panel summary {cursor:pointer;padding:8px 0}
+.program-run-buttons {display:flex;flex-wrap:wrap;gap:8px}
+.program-run-buttons button {flex:1;min-width:140px}
+
+/* Program files are a primary control in the top navigation bar. */
+.control-screen .pocket-program-shortcut {pointer-events:auto;min-height:44px;padding:8px 12px;border:1px solid var(--pocket-line);border-radius:14px;background:var(--pocket-surface);color:var(--pocket-ink);font:650 14px system-ui;white-space:nowrap}

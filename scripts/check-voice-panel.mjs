@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-const { outputFiles } = await build({ entryPoints:['src/ui/components/voice-command-panel.ts'], bundle:true, define:{'import.meta.url':JSON.stringify('file:///test/panel.js')}, platform:'node', format:'esm', write:false, plugins:[{name:'fake-recorder',setup(b){b.onResolve({filter:/native-speech$/},()=>({path:'native',namespace:'native'}));b.onLoad({filter:/.*/,namespace:'native'},()=>({contents:'export async function nativeSpeechSupported(){return globalThis.nativeSupport||false} export class NativeSpeechSession {constructor(text,error,final){this.text=text;this.error=error;this.final=final;globalThis.nativeSession=this;}async start(){}push(){}async pushRecording(samples){globalThis.batchSamples=samples.length;}async finish(){globalThis.nativeFinishCalls=(globalThis.nativeFinishCalls||0)+1;return globalThis.nativeText||"hello robot";}cancel(){this.cancelled=true;}}',loader:'js'}));b.onResolve({filter:/audio-recorder$/},()=>({path:'recorder',namespace:'fake'}));b.onLoad({filter:/.*/,namespace:'fake'},()=>({contents:`export class AudioRecorder { async start() {} takeSignificantSound(){ const x=!this.heard; this.heard=true; return x; } async stop(){ return globalThis.shortRecording?null:new ArrayBuffer(32044); } destroy(){} }`,loader:'js'}));}}] });
+const { outputFiles } = await build({ entryPoints:['src/ui/components/voice-command-panel.ts'], bundle:true, define:{'import.meta.url':JSON.stringify('file:///test/panel.js')}, platform:'node', format:'esm', write:false, plugins:[{name:'fake-recorder',setup(b){b.onResolve({filter:/native-speech$/},()=>({path:'native',namespace:'native'}));b.onLoad({filter:/.*/,namespace:'native'},()=>({contents:'export async function nativeSpeechSupported(){return globalThis.nativeSupport||false} export class NativeSpeechSession {constructor(text,error,final){this.text=text;this.error=error;this.final=final;globalThis.nativeSession=this;}async start(){}push(){}async pushRecording(samples){globalThis.batchSamples=samples.length;}async finish(){if(globalThis.nativeFailure)throw new Error(globalThis.nativeFailure);globalThis.nativeFinishCalls=(globalThis.nativeFinishCalls||0)+1;return globalThis.nativeText||"hello robot";}cancel(){this.cancelled=true;}}',loader:'js'}));b.onResolve({filter:/audio-recorder$/},()=>({path:'recorder',namespace:'fake'}));b.onLoad({filter:/.*/,namespace:'fake'},()=>({contents:`export class AudioRecorder { async start() {} takeSignificantSound(){ const x=!this.heard; this.heard=true; return x; } async stop(){ return globalThis.shortRecording?null:new ArrayBuffer(32044); } destroy(){} }`,loader:'js'}));}}] });
 const {openVoiceCommandPanel,recordTimedWords}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].text).toString('base64'));
 let now=0, id=0; const timers=new Map();
 globalThis.setTimeout=(fn,ms)=>{timers.set(++id,{fn,at:now+ms});return id};
@@ -70,8 +70,39 @@ console.log('PASS: timed recording defaults to 3 seconds; custom durations; full
 
 globalThis.nativeSupport=true;globalThis.nativeText='please sit';let automaticMotion=0;
 let timedCapture=recordTimedWords({stream:()=>({getAudioTracks:()=>[{readyState:'live',enabled:true}]}),available:()=>true,standing:()=>true,motion:async()=>{automaticMotion++;return 'bad';}},3);
+assert.equal(dialog.className,'program-listen-status');
+assert.match(dialog.innerHTML, /<div hidden>/);
 await flush();await tick(2999);assert.equal(automaticMotion,0);await tick(1);
 assert.equal(await timedCapture.result,'please sit');assert.equal(automaticMotion,0,'notebook capture returns words; student code chooses motion');
 timedCapture=recordTimedWords({stream:()=>({getAudioTracks:()=>[{readyState:'live',enabled:true}]}),available:()=>true,standing:()=>true},3);
 const cancelledCapture=assert.rejects(timedCapture.result,/cancelled/);await flush();timedCapture.close();await cancelledCapture;assert.equal(timers.size,0);
 console.log('PASS: notebook timed recorder returns text without automatic motion and rejects cancelled captures');
+
+// Program listening has no second modal, duration choice, or Record click.
+globalThis.nativeSupport=false;
+timedCapture=recordTimedWords({stream:()=>({getAudioTracks:()=>[{readyState:'live',enabled:true}]}),available:()=>true,standing:()=>true},3);
+const speechFailure=assert.rejects(timedCapture.result,/Model not cached/);
+await flush();worker.reply({type:'error',message:'Model not cached; offline'});
+await speechFailure;await flush();assert.equal(timers.size,0);
+console.log('PASS: program speech failure preserves its actual cause instead of asking for another Record click.');
+
+// Standing can change while native speech support is being prepared.
+globalThis.nativeSupport=true;let standingNow=true;
+timedCapture=recordTimedWords({stream:()=>({getAudioTracks:()=>[{readyState:'live',enabled:true}]}),available:()=>true,standing:()=>standingNow},5);
+standingNow=false;await flush();await tick(200);
+assert.match(dialog.querySelector('[aria-live=polite][role=status]').textContent,/Waiting for Go2/);
+standingNow=true;await tick(200);await tick(4999);
+assert.equal(dialog.querySelector('[data-listen]').textContent,'Cancel recording');
+await tick(1);assert.equal(await timedCapture.result,'please sit');
+assert.equal(timers.size,0);
+console.log('PASS: automatic recording resumes after standing confirmation and captures the requested 5 seconds.');
+
+for (const message of ['No speech detected','No speech recognized.','Microphone permission denied']) {
+ globalThis.nativeFailure=message;
+ timedCapture=recordTimedWords({stream:()=>({getAudioTracks:()=>[{readyState:'live',enabled:true}]}),available:()=>true,standing:()=>true},3);
+ const result=message.startsWith('No speech') ? timedCapture.result.then(text=>assert.equal(text,'')) : assert.rejects(timedCapture.result,/permission denied/);
+ await flush();await tick(3000);await result;await flush();
+ assert.equal(timers.size,0);
+}
+globalThis.nativeFailure=null;
+console.log('PASS: silence returns empty words; real speech failures still reject.');

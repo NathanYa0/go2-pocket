@@ -6,10 +6,12 @@ import { nativeSpeechSupported, NativeSpeechSession } from '../native-speech';
 
 interface Options {
   timed?: boolean;
+  programCapture?: boolean;
   initialSeconds?: number;
   autoStart?: boolean;
   onResult?(text: string): void;
   onCancel?(): void;
+  onError?(message: string): void;
   stream(): MediaStream;
   available(): boolean;
   standing(): boolean;
@@ -22,22 +24,26 @@ interface Options {
 /** Manual mode can act on live text. Timed mode captures the complete clip,
  * then transcribes and dispatches once. Both use the same standing/Stop gates. */
 export function openVoiceCommandPanel(options: Options): () => void {
-  const dialog = document.createElement('dialog');
-  dialog.className = 'parrot-panel';
+  const dialog = document.createElement(options.programCapture ? 'div' : 'dialog') as HTMLDialogElement;
+  dialog.className = options.programCapture ? 'program-listen-status' : 'parrot-panel';
   const timed = options.timed === true;
   const recordLabel = timed ? 'Record' : 'Start recording';
-  const title = timed ? 'Timed voice commands' : 'Voice to text';
+  const title = options.programCapture ? 'Program: listen for words' : timed ? 'Timed voice commands' : 'Voice to text';
   dialog.setAttribute('aria-label', title);
   dialog.innerHTML = `<h2>${title}</h2>
     ${timed ? `<p>Choose a time, press Record, and speak near the dog’s microphone. Recording stops automatically.</p>
-    <p>After transcription, text containing “sit” requests Sit. Longer words such as “situation” also match.</p>
+    ${options.programCapture ? '<p>The program waits here while you speak. Recording stops after the selected time; your program decides what to do with the words.</p>' : '<p>After transcription, text containing “sit” requests Sit. Longer words such as “situation” also match.</p>'}
     <label>Recording time (seconds) <input data-duration type="number" min="1" max="${MAX_RECORD_SECONDS}" step="1" value="${DEFAULT_RECORD_SECONDS}" inputmode="numeric"></label>`
     : '<p>Press Start recording, speak a word or sentence near the dog’s microphone, then press Stop recording.</p><p>A sit command in the live text ends recording and makes the dog sit. No “Go2” prefix needed.</p>'}
     <p data-standing role="alert" style="background:#b42318;color:white;padding:12px;border-radius:8px;font-weight:600">Recording blocked: the dog must be standing and still. Press Stand below.</p>
-    <p data-motion-status role="status">Ready for a sit command.</p>
+    <p data-motion-status role="status">${options.programCapture ? "Waiting for words for your program." : "Ready for a sit command."}</p>
     <p role="status" aria-live="polite">Preparing speech recognition…</p>
     <p>Text: <output data-text aria-live="polite">—</output></p>
     <div class="parrot-buttons"><button data-listen disabled>${recordLabel}</button><button data-stand>Stand</button><button data-stop>Stop robot</button><button data-close>Close</button></div>`;
+  if (options.programCapture) {
+    // Program duration comes from the file; this is inline progress, not another form.
+    dialog.innerHTML = `<h3>Listening for your program</h3><p role="status" aria-live="polite">Preparing speech recognition…</p><p>Text: <output data-text aria-live="polite">—</output></p><div hidden><p data-standing></p><p data-motion-status></p><input data-duration><button data-listen></button><button data-stand></button><button data-stop></button><button data-close></button></div>`;
+  }
   const get = <T extends Element>(q: string) => dialog.querySelector<T>(q)!;
   const status = get<HTMLElement>('[aria-live=polite][role=status]');
   const standingNotice = get<HTMLElement>('[data-standing]');
@@ -58,8 +64,8 @@ export function openVoiceCommandPanel(options: Options): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let settle: ((value: string) => void) | null = null;
   let fail: ((error: Error) => void) | null = null;
-  const cancel = () => {
-    options.onCancel?.();
+  const cancel = (notify = true) => {
+    if (notify) options.onCancel?.();
     options.cancelMotion?.(); captureActive = false;
     generation++; clearTimeout(timer); recording = false; endCapture = null;
     if (duration) duration.disabled = false;
@@ -73,12 +79,16 @@ export function openVoiceCommandPanel(options: Options): () => void {
     closed = true; clearInterval(gateTimer); cancel();
     document.removeEventListener('visibilitychange', visibility);
     window.removeEventListener('pagehide', close);
-    dialog.close(); dialog.remove();
+    if (!options.programCapture) dialog.close();
+    dialog.remove();
   };
   const visibility = () => { if (document.hidden) close(); };
   const error = (message: string) => {
     if (closed) return;
-    cancel(); status.textContent = message;
+    // A recoverable speech error is not a user cancellation. Keep the
+    // program waiting and show the cause instead of closing its recorder.
+    cancel(false); status.textContent = message;
+    options.onError?.(message);
     listen.textContent = 'Retry speech recognition'; refreshGate();
   };
   const refreshGate = () => {
@@ -86,8 +96,8 @@ export function openVoiceCommandPanel(options: Options): () => void {
     const allowed = standingAllowed();
     standingNotice.hidden = allowed;
     if (!allowed && captureActive) {
-      cancel();
-      status.textContent = 'Recording cancelled because standing is no longer confirmed.';
+      cancel(!options.programCapture);
+      status.textContent = 'Recording paused because standing is no longer confirmed. Retry when standing.';
       listen.textContent = recordLabel;
     }
     listen.disabled = !allowed || probing || (busy && !recording);
@@ -274,9 +284,23 @@ export function openVoiceCommandPanel(options: Options): () => void {
   dialog.oncancel = event => { event.preventDefault(); close(); };
   document.addEventListener('visibilitychange', visibility);
   window.addEventListener('pagehide', close);
-  document.body.appendChild(dialog); dialog.showModal();
+  const host = options.programCapture ? document.querySelector?.('.program-panel') : null;
+  (host ?? document.body).appendChild(dialog);
+  if (!options.programCapture) dialog.showModal();
   refreshGate();
-  gateTimer = setInterval(refreshGate, 200);
+  const preparationStarted = Date.now();
+  gateTimer = setInterval(() => {
+    refreshGate();
+    if (options.autoStart && !autoStarted && ready && !probing) {
+      maybeAutoStart();
+      if (!autoStarted && options.programCapture) {
+        status.textContent = 'Waiting for Go2 to be connected, standing, and still before recording…';
+        if (Date.now() - preparationStarted > 15000) {
+          error('Recording could not start: Go2 must be connected, standing, and still.');
+        }
+      }
+    }
+  }, 200);
   void nativeSpeechSupported().then(supported => {
     if (closed) return;
     native = supported; probing = false;
@@ -301,8 +325,17 @@ export function recordTimedWords(options: Options, seconds = DEFAULT_RECORD_SECO
   let done = false, close = () => {};
   const result = new Promise<string>((resolve, reject) => {
     close = openVoiceCommandPanel({
-      ...options, motion: undefined, timed: true, initialSeconds: duration, autoStart: true,
+      ...options, motion: undefined, programCapture: true, timed: true, initialSeconds: duration, autoStart: true,
       onResult: text => { if (done) return; done = true; resolve(text); close(); },
+      onError: message => {
+        if (done) return;
+        done = true;
+        // Silence is a valid empty answer. Keep real microphone, permission,
+        // connection and recognition failures as errors.
+        if (/^(?:Error:\s*)?No speech (?:detected|recognized)[.!]?$/i.test(message.trim())) resolve('');
+        else reject(new Error(message));
+        queueMicrotask(() => close());
+      },
       onCancel: () => {
         if (done) return;
         done = true; reject(new Error('Recording cancelled.'));

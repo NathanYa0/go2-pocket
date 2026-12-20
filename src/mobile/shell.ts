@@ -74,7 +74,12 @@ export function installShell(app: App): void {
   window.addEventListener('go2-suspend', suspend);
   window.addEventListener('go2-remote-lost', suspend);
   window.addEventListener('pagehide', suspend);
-  window.addEventListener('blur', background);
+  window.addEventListener('blur', () => {
+    // Desktop notebook users must be able to type in Terminal beside Pocket.
+    // Joysticks still release on blur; hidden/pagehide still suspend everything.
+    if (!native && !document.hidden && document.querySelector('dialog.notebook-panel[open]')) return;
+    background();
+  });
   document.addEventListener('visibilitychange', () => { if (document.hidden) background(); });
   window.addEventListener('orientationchange', suspend);
   if (android) {
