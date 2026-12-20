@@ -50,3 +50,7 @@ __pycache__/
 /vendor/dimos/**/*.so
 /vendor/dimos/**/*.dylib
 /vendor/dimos/.pytest_cache/
+
+# Local Jupyter backups and seeded starter copies
+examples/feature-tour/.ipynb_checkpoints/
+examples/feature-tour/.go2-seed/
