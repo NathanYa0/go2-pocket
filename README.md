@@ -39,12 +39,19 @@ npm run check
 npm run build
 ```
 
-For an interface preview with robot/cloud/Bluetooth requests blocked:
+To try the iPhone layout on your Mac, start the local server and open
+[Go2 Pocket](http://127.0.0.1:5186/?preview=1).
 
 ```sh
 npm run dev
-# Open http://127.0.0.1:5186/?preview=1
 ```
+
+Choose **Open controls in demo mode** to explore without contacting a
+robot. **Connect Go2** opens the live connection screen. Choose your dog
+and **Local Network** for home Wi-Fi, or join its hotspot and leave
+**Access Point (direct)** selected. On home Wi-Fi, **Find Go2** can
+[verify the address](docs/connection.md#network-scan) before you click
+**Connect** to start a session.
 
 The optional `server/` helpers are for desktop/browser development. Native
 iPhone and Android builds use their own networking and Bluetooth integrations.
@@ -79,7 +86,7 @@ in its AES-128 key column. To show only one dog, append
 `--sn YOUR_GO2_SERIAL` to the command. If your dog is missing, check that
 the account, region and device binding match the official app.
 
-For the iPhone dog picker, add the following entries to the project’s
+For the iPhone and Mac dog pickers, add the following entries to the project’s
 private `.env`. Replace the example name and key placeholder. Use
 `DOG2_NAME` and `DOG2_AES_KEY` for a second dog.
 
@@ -88,8 +95,11 @@ DOG1_NAME="Maple"
 DOG1_AES_KEY=<paste the 32 hex digits here>
 ```
 
-Follow [Choose a dog by name](docs/ios.md#choose-a-dog-by-name) to import
-the profiles into each iPhone’s Keychain. For Mac mapping, set
+On the Mac, `npm run dev` reads the profiles from `.env` when you open
+live mode on `127.0.0.1`. The local server verifies the selected dog and
+keeps its saved AES key out of the browser. For each iPhone, follow
+[Choose a dog by name](docs/ios.md#choose-a-dog-by-name) to import the
+profiles into Keychain. For Mac mapping, set
 `UNITREE_AES_KEY` to the selected dog’s key and `IP_ADDRESS` to its IP
 in the same `.env`. Keep the key and terminal output private. Never commit
 `.env` or put your Unitree password in it.

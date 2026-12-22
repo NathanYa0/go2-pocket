@@ -12,7 +12,7 @@ export async function installPlatform(): Promise<void> {
   window.fetch = async (input, init) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href);
     const path = url.pathname + url.search;
-    if (preview && (url.pathname === '/scan' || /^\/(robot-api|ble-api|unitree-api)\//.test(path))) {
+    if (preview && (url.pathname === '/scan' || /^\/(robot-api|ble-api|unitree-api|go2-dogs)\//.test(path))) {
       return Response.json({ detail: 'Preview does not connect to a robot. Leave preview to connect.' }, { status: 409 });
     }
     // A custom scheme such as capacitor://localhost can have an opaque

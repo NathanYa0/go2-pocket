@@ -12,7 +12,7 @@ import { DRIVE_SPEED_KEY, driveSpeedPercent, loadDriveSpeed, scaleDriveInput } f
 import { rememberRobotAddress } from '../connection/auto-discovery';
 import { dogProfiles, rememberDog } from '../mobile/dog-profiles';
 import { renderHome, renderTools } from '../mobile/home';
-import { preview } from '../mobile/platform';
+import { native, preview } from '../mobile/platform';
 import { android, prepareRobotNetwork, releaseRobotNetwork, robotNetwork, wifiSettings } from '../mobile/native-device';
 import type { ConnectionMode, ConnectionCallbacks, ConnectionConfig, ConnectionState, DataChannelMessage } from '../types';
 import { ConnectionPanel } from './connection-panel';
@@ -520,7 +520,7 @@ export class App {
 
     const config = this.connectionConfig;
     renderHome(this.root, target => this.mobileNavigate(target), !!this.webrtc, preview, this.robotState.batteryPercent,
-      config?.mode === 'STA-L' ? config.ip : '', config?.mode === 'AP' && !!config.dogProfileId);
+      config?.mode === 'STA-L' ? config.ip : '', native && config?.mode === 'AP' && !!config.dogProfileId);
   }
 
   private showControlUi(): void {
@@ -3077,8 +3077,8 @@ export class App {
 
     try {
       let established: WebRTCConnection;
-      if (config.mode === 'AP' && config.setupHomeWifi && config.dogProfileId && !preview) {
-        // Named profiles are iPhone-only. Never probe the hotspot address on
+      if (native && config.mode === 'AP' && config.setupHomeWifi && config.dogProfileId && !preview) {
+        // The Bluetooth setup wizard is iPhone-only. Never probe the hotspot address on
         // an unrelated network. Bluetooth independently checks the saved dog.
         onStep('Checking the Go2 hotspot…');
         const wifi = await robotNetwork.wifiAddress().catch(() => ({ ip: '' }));
@@ -3121,7 +3121,9 @@ export class App {
       if (attempt.signal.aborted) return;
       const raw = err instanceof Error ? err.message : 'Connection failed';
       let message = friendlyConnectError(raw);
-      if (config.mode === 'AP' && /not responding|fetch|timeout|network/i.test(raw)) {
+      if (!native && config.mode === 'AP' && /not responding|fetch|timeout|network/i.test(raw)) {
+        message = 'Join the Go2 hotspot in your computer’s Wi-Fi settings, or choose Local Network for home Wi-Fi.';
+      } else if (config.mode === 'AP' && /not responding|fetch|timeout|network/i.test(raw)) {
         const phone = android ? null : await robotNetwork.wifiAddress().catch(() => null);
         if (attempt.signal.aborted) return;
         message = phone?.ip.startsWith('192.168.12.')

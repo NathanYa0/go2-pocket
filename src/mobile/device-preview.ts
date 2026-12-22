@@ -1,4 +1,4 @@
-import { native } from './platform';
+import { native, preview } from './platform';
 
 /** Give desktop browsers a real phone viewport, including its media queries. */
 export function installDevicePreview(): boolean {
@@ -11,7 +11,7 @@ export function installDevicePreview(): boolean {
   root.className = 'device-preview-shell';
   const header = document.createElement('header');
   header.className = 'device-preview-header';
-  header.innerHTML = `<div><strong>iPhone preview</strong><span class="device-preview-size"></span></div><div class="device-preview-orientation" role="group" aria-label="Preview orientation"><button type="button" data-orientation="portrait">Portrait</button><button type="button" data-orientation="landscape">Landscape</button></div>`;
+  header.innerHTML = `<div><strong>${preview ? 'iPhone preview · Demo only' : 'iPhone layout · Live mode'}</strong><span class="device-preview-size"></span></div><div class="device-preview-orientation" role="group" aria-label="Preview orientation"><button type="button" data-orientation="portrait">Portrait</button><button type="button" data-orientation="landscape">Landscape</button></div>`;
   const stage = document.createElement('main');
   stage.className = 'device-preview-stage';
   const holder = document.createElement('div');
@@ -25,7 +25,8 @@ export function installDevicePreview(): boolean {
   phone.appendChild(frame); holder.appendChild(phone); stage.appendChild(holder);
   root.append(header, stage);
 
-  let landscape = true;
+  // Show the home action and the complete dog picker above the fold.
+  let landscape = false;
   let lastScreen = '';
   const layout = () => {
     const width = landscape ? 852 : 393;
@@ -50,9 +51,12 @@ export function installDevicePreview(): boolean {
     const screen = event.data.screen;
     if (typeof screen !== 'string' || screen === lastScreen) return;
     lastScreen = screen;
-    // Keep the chosen orientation when changing pages; start in landscape.
+    // Driving and maps use both hands. Return to portrait for the picker.
     if (screen === 'control' || screen === 'mapping' || screen === 'auto-mapping') {
       landscape = true;
+      layout();
+    } else if (screen === 'connection' || screen === 'landing' || screen === 'hub') {
+      landscape = false;
       layout();
     }
   });

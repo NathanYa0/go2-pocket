@@ -18,6 +18,9 @@ export function installShell(app: App): void {
   document.body.appendChild(nav);
   const banner = document.createElement('div'); banner.className = 'pocket-preview-banner';
   banner.innerHTML = 'Preview · No robot connected <a href="/">Exit preview</a>';
+  if (window.name === 'go2-iphone-preview' && window.parent !== window) {
+    banner.querySelector('a')!.target = '_top';
+  }
   banner.hidden = !preview; document.body.appendChild(banner);
   const rotate = document.createElement('section'); rotate.className = 'pocket-rotate-prompt';
   rotate.setAttribute('aria-label', 'Landscape controls');

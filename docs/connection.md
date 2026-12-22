@@ -25,14 +25,36 @@ Both are persisted independently in `localStorage` so you can, for example, log 
 The connection picker opens with **Access Point (direct)** selected.
 
 - **Access Point (direct)** — join the robot’s own Wi-Fi hotspot. The app fills in `192.168.12.1`.
-- **Local Network (STA-L)** — robot and client on the same LAN. Fill in the IP, or click **Scan** to auto-discover.
+- **Local Network (STA-L)** — robot and client on the same LAN. Fill in the IP, or click **Find Go2** to discover it.
 - **Remote** — through Unitree's TURN/relay infrastructure. Requires an Unitree cloud session (Account tab).
 
 The IP/SN inputs are namespaced per family in `localStorage` (`unitree_last_ip_<family>`, `unitree_last_sn_<family>`), so switching Go2 ↔ G1 doesn't trample your last-known IP.
 
 ## Network Scan
 
-Click **Scan** to UDP-multicast for robots on the LAN. The dev server's Vite plugin runs the scanner internally, so no separate process is needed.
+On the Mac, run `npm run dev` and open the [iPhone preview](http://127.0.0.1:5186/?preview=1).
+**Connect Go2** opens the same connection screen as the iPhone in live mode.
+Choose your [saved dog](../README.md#get-the-go2-aes-128-key), select
+**Local Network** and join the same home Wi-Fi as your dog. The Mac uses
+the profiles in the project’s private `.env` on the loopback server.
+The Bluetooth wizard for moving a saved dog onto home Wi-Fi requires the iPhone.
+
+If the iPhone app already shows a **Go2 Wi-Fi address**, type it into
+**Robot IP Address**. With a dog selected, **Find Go2** checks the robot’s
+response against its saved key. With **Account or manual key**, it checks
+whether Go2 responds. Only **Connect** starts a driving session.
+To prefill the address for a desktop development session,
+run `VITE_GO2_IP=192.168.1.42 npm run dev` with your own dog's address.
+An address saved from an earlier connection takes priority.
+
+Leave the field blank to search for robots. The Vite server sends Unitree
+discovery requests over each eligible LAN adapter so a wired connection
+can stay active alongside Wi-Fi. If no robot replies and a dog is selected,
+the Mac checks for an authenticated Go2 greeting on its current private
+Wi-Fi subnet, limited to the same /24 or smaller as on iPhone. If the
+address has changed, clear the old address and click **Find Go2** again.
+If the address also fails, check Local
+Network access for the app running the dev server on your Mac.
 
 - **Go2** — multicast group `231.1.1.1`, port `10131`. No SN filter, returns every Go2 on the network.
 - **G1 < 1.5.1** — group `239.255.1.1`, port `10134`. Broadcast scan returns all G1s.

@@ -8,7 +8,8 @@ import { WebRTCConnection } from './webrtc';
 import { cloudApi } from '../api/unitree-cloud';
 import { getCachedAesKey, setCachedAesKey, clearCachedAesKey } from '../api/aes-key-derive';
 import { log } from '../ui/logger';
-import { findSavedDogIp, readDogKey } from '../mobile/dog-profiles';
+import { desktopDogGreeting, findSavedDogIp, isDesktopDog, readDogKey } from '../mobile/dog-profiles';
+import { publicGreeting, type Go2Greeting } from './go2-greeting';
 
 // Log prefix follows the active family at call time so a Go2 vs G1
 // connection attempt is distinguishable in DevTools.
@@ -29,18 +30,6 @@ function proxyHeaders(host: string, contentType?: string): Record<string, string
   const headers: Record<string, string> = { 'X-Robot-Host': host };
   if (contentType) headers['Content-Type'] = contentType;
   return headers;
-}
-
-function extractPathEnding(data1: string): string {
-  const tail = data1.slice(-10);
-  const lookup = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
-  let path = '';
-  for (let i = 0; i < tail.length; i += 2) {
-    const ch = tail[i + 1];
-    const idx = lookup.indexOf(ch);
-    path += idx >= 0 ? idx.toString() : '0';
-  }
-  return path;
 }
 
 async function decryptData1(
@@ -218,7 +207,7 @@ export async function connectLocal(
 
     onStep?.('Exchanging SDP with robot...');
     if (method === 'new') {
-      answerSdp = await exchangeSdpNew(ip, sdpPayload, opts.sn ?? '', opts.promptKey, onStep, opts.dogProfileId);
+      answerSdp = await exchangeSdpNew(ip, sdpPayload, opts.sn ?? '', opts.promptKey, onStep, opts.dogProfileId, opts.signal);
     } else {
       answerSdp = await exchangeSdpOld(ip, sdpPayload);
     }
@@ -255,31 +244,24 @@ async function exchangeSdpNew(
   promptKey?: AesKeyPrompter,
   onStep?: (msg: string) => void,
   dogProfileId?: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   const host = `${ip}:${LOCAL_PORT}`;
-
-  // Step 1: con_notify — get public key
-  log.webrtc.info(`${tag()} Sending con_notify to ${host}...`);
-  const notifyResp = await notifyRobot(ip);
-
-  if (!notifyResp.ok) {
-    throw new Error(`con_notify failed: HTTP ${notifyResp.status}`);
+  let greeting: Go2Greeting;
+  if (dogProfileId && isDesktopDog(dogProfileId)) {
+    onStep?.('Checking the selected dog’s saved key…');
+    const verified = await desktopDogGreeting(dogProfileId, ip, signal);
+    if (!verified) throw new Error(`Go2 is not responding at ${ip}. Check the address and Wi-Fi connection.`);
+    greeting = verified;
+  } else {
+    const notifyResp = await notifyRobot(ip, signal);
+    if (!notifyResp.ok) throw new Error(`con_notify failed: HTTP ${notifyResp.status}`);
+    const notifyJson: ConNotifyResponse = JSON.parse(atob(await notifyResp.text()));
+    greeting = publicGreeting(await decryptData1(notifyJson, sn, promptKey, onStep, dogProfileId));
   }
-
-  const notifyB64 = await notifyResp.text();
-  const notifyJson: ConNotifyResponse = JSON.parse(atob(notifyB64));
-  log.webrtc.info(`${tag()} con_notify response: data2=${notifyJson.data2}, data1 length=${notifyJson.data1.length}`);
-
-  const data1 = await decryptData1(notifyJson, sn, promptKey, onStep, dogProfileId);
-  log.webrtc.info(`${tag()} Decrypted data1 length: ${data1.length}`);
-
-  // Extract public key (strip 10-char padding each end)
-  const pubKeyB64 = data1.slice(10, data1.length - 10);
-  const publicKey = loadPublicKey(pubKeyB64);
-
-  // Compute path ending from decrypted data1
-  const pathEnding = extractPathEnding(data1);
-  log.webrtc.info(`${tag()} Path ending: ${pathEnding}`);
+  if (signal?.aborted) throw new DOMException('Connection cancelled', 'AbortError');
+  const publicKey = loadPublicKey(greeting.publicKey);
+  const pathEnding = greeting.pathEnding;
 
   // Step 2: con_ing — encrypted SDP exchange
   const aesKey = generateAesKey();
@@ -296,7 +278,7 @@ async function exchangeSdpNew(
   const ingResp = await fetch(proxyUrl(`/con_ing_${pathEnding}`), {
     method: 'POST',
     headers: proxyHeaders(host, 'application/x-www-form-urlencoded'),
-    body,
+    signal, body,
   });
 
   if (!ingResp.ok) {

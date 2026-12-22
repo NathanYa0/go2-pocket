@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { chromium } from '@playwright/test';
 import { createServer } from 'vite';
 
 // Emulate the native metadata bridge. The picker must never fetch a key.
-const server = await createServer({ appType: 'custom', configFile: false, envDir: false, server: { host: '127.0.0.1', port: 0 } });
+const server = await createServer({ appType: 'custom', configFile: false, envDir: false,
+  define: { 'import.meta.env.VITE_GO2_IP': JSON.stringify('192.168.10.21') },
+  server: { host: '127.0.0.1', port: 0 } });
 server.middlewares.use('/picker', (_req, res) => {
   res.setHeader('Content-Type', 'text/html');
   res.end('<!doctype html><html data-theme="light"><body><div id="app" class="app-root connection-screen"><div class="connection-modal"></div></div></body></html>');
@@ -130,8 +132,139 @@ try {
   await mode.selectOption('STA-L');
   assert.equal(await ip.inputValue(), '192.0.2.58');
   assert.deepEqual(await page.evaluate(() => window.reads), ['list', 'list', 'list']);
-  console.log('PASS: AP first and default, dog picker, LAN discovery, address isolation, hotspot, remote and manual modes. No credentials or hardware used.');
+
+  // A desktop with no iPhone profiles can check the address shown by the
+  // iPhone without requiring a UDP reply, asking for a key or starting SDP.
+  await page.goto(origin + '/picker');
+  await page.evaluate(async () => {
+    localStorage.clear();
+    const { ConnectionPanel } = await import('/src/ui/connection-panel.ts');
+    window.calls = [];
+    window.fetch = async (url, opts) => {
+      window.calls.push([url, opts.headers?.['X-Robot-Host']]);
+      if (url.startsWith('/scan?')) return Response.json({ robots: [] });
+      if (url !== '/robot-api/con_notify' || opts.method !== 'POST') throw Error('Unexpected request');
+      if (window.hold) await new Promise(ok => { window.release = ok; });
+      return new Response(window.invalid ? 'not a greeting' : btoa(JSON.stringify({ data1: 'fixture', data2: 3 })));
+    };
+    window.connects = [];
+    new ConnectionPanel(document.querySelector('.connection-modal'), c => window.connects.push(c), () => {}, () => {});
+  });
+  await mode.selectOption('STA-L');
+  assert.equal(await ip.inputValue(), '192.168.10.21');
+  const find = page.locator('#scan-btn'), status = page.locator('#connection-status');
+  await find.click();
+  await page.locator('#scan-btn:enabled').waitFor();
+  assert.match(await status.innerText(), /responded at 192\.168\.10\.21/);
+  assert.deepEqual(await page.evaluate(() => window.calls), [['/robot-api/con_notify', '192.168.10.21:9991']]);
+  assert.deepEqual(await page.evaluate(() => window.connects), []);
+  assert.equal(await page.evaluate(() => localStorage.getItem('unitree_last_ip_go2')), null);
+  await page.evaluate(() => { window.hold = true; });
+  await find.click();
+  await page.waitForFunction(() => !!window.release);
+  await ip.fill('192.168.10.22');
+  await page.evaluate(() => { window.release(); window.invalid = true; window.hold = false; });
+  assert.equal(await status.innerText(), '');
+  assert.equal(await ip.inputValue(), '192.168.10.22');
+  await find.click();
+  await page.locator('#scan-btn:enabled').waitFor();
+  assert.match(await status.innerText(), /No Go2 reply/);
+  assert.ok(await page.evaluate(() => window.calls.at(-1)[0].startsWith('/scan?')));
+  await ip.fill('');
+  await page.evaluate(() => { window.calls = []; });
+  await find.click();
+  await page.locator('#scan-btn:enabled').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.calls.map(([url]) => url.split('?')[0])), ['/scan']);
+  await ip.fill('192.168.10.23');
+  await connect.click();
+  assert.equal((await current()).ip, '192.168.10.23');
+  await checkWebPreview(browser, origin);
+  console.log('PASS: AP first and default, dog picker, LAN discovery, address isolation, hotspot, remote, manual and preview-to-live modes. No credentials or hardware used.');
 } finally {
   await browser?.close();
   await server.close();
+}
+
+// Start with fresh storage and the real desktop iPhone frame. Only serve local
+// assets and mock endpoints, with no dev proxy or project environment.
+async function checkWebPreview(browser, origin) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(10000);
+  const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const dog = { id: 'mac-one', name: 'Test dog', device: 'Go2_12345' };
+  const ip = '192.168.10.52';
+  const calls = [], errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('dialog', dialog => { errors.push('Unexpected dialog'); return dialog.dismiss(); });
+  await page.routeWebSocket('**/*', () => {});
+  await page.route('**/*', route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.origin === origin) {
+      if (url.pathname === '/') return route.fulfill({ contentType: 'text/html', body: index });
+      if (url.pathname === '/go2-dogs/list') {
+        calls.push([req.method(), url.pathname + url.search]);
+        return route.fulfill({ json: { dogs: [dog] } });
+      }
+      if (url.pathname === '/go2-dogs/greeting') {
+        calls.push([req.method(), url.pathname + url.search, req.postDataJSON()]);
+        if (req.postDataJSON().ip !== ip) return route.fulfill({ status: 409, json: {} });
+        return route.fulfill({ json: { publicKey: 'fixture', pathEnding: '12345' } });
+      }
+      if (url.pathname === '/scan') {
+        calls.push([req.method(), url.pathname]);
+        return route.fulfill({ json: { robots: [] } });
+      }
+      if (url.pathname === '/go2-dogs/find') {
+        calls.push([req.method(), url.pathname, req.postDataJSON()]);
+        return route.fulfill({ json: { ip } });
+      }
+      if (req.method() === 'GET' && !/^\/(?:go2-dogs|robot-api|unitree-api|ble-api|scan)\b/.test(url.pathname)) {
+        return route.continue();
+      }
+    }
+    errors.push('Unexpected network request blocked');
+    return route.abort();
+  });
+
+  await page.goto(origin + '/?preview=1');
+  const phone = page.frameLocator('iframe[name="go2-iphone-preview"]');
+  const live = phone.locator('[data-go="connection"]');
+  assert.match(await live.innerText(), /Connect Go2/i);
+  await phone.locator('[data-go="control"]').click();
+  await phone.locator('body[data-screen="control"] .back-btn').click();
+  assert.equal(page.url(), origin + '/?preview=1');
+  assert.deepEqual(errors, []);
+  assert.deepEqual(calls, [], 'Demo controls must not load live profiles or contact a dog');
+
+  await live.click();
+  await page.waitForURL(origin + '/?connect=1');
+  const mode = phone.locator('#mode-select');
+  assert.equal(await mode.inputValue(), 'AP');
+  assert.equal(await mode.locator('option').first().getAttribute('value'), 'AP');
+  assert.ok(await phone.locator('#setup-wifi-btn').isHidden());
+  assert.ok(await phone.locator('.pocket-preview-banner').isHidden());
+  assert.deepEqual(calls, [['POST', '/go2-dogs/list']]);
+  await mode.selectOption('STA-L');
+  await phone.locator('#dog-select').selectOption({ label: dog.name });
+  assert.equal(await phone.locator('#ip-input').inputValue(), '192.168.10.21');
+  await phone.locator('#ip-input').fill(ip);
+  assert.equal(calls.length, 1, 'Editing an address must not contact the dog');
+  await phone.getByRole('button', { name: 'Find Go2' }).click();
+  await phone.locator('#scan-btn:enabled').waitFor();
+  assert.deepEqual(calls, [['POST', '/go2-dogs/list'], ['POST', '/go2-dogs/greeting', { id: dog.id, ip }]]);
+  const status = phone.locator('#connection-status.status-success');
+  assert.ok((await status.innerText()).includes('Verified ' + dog.name + ' at ' + ip));
+  await phone.locator('#ip-input').fill('192.168.10.53');
+  await phone.locator('#scan-btn').click();
+  assert.match(await phone.locator('#connection-status.status-error').innerText(), /didn’t match/);
+  assert.equal(calls.length, 3, 'Do not try another profile or start an offer on mismatch');
+  await phone.locator('#ip-input').fill('');
+  await phone.locator('#scan-btn').click();
+  await phone.locator('#scan-btn:enabled').waitFor();
+  assert.deepEqual(calls.slice(3), [['GET', '/scan'], ['POST', '/go2-dogs/find', { id: dog.id }]]);
+  assert.equal(await phone.locator('#ip-input').inputValue(), ip);
+  assert.ok((await status.innerText()).includes('Verified ' + dog.name + ' at ' + ip));
+  assert.equal(await phone.locator('input[placeholder="32 hex chars"]').count(), 0);
+  assert.deepEqual(errors, []);
 }

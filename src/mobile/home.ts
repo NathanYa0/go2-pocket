@@ -1,3 +1,5 @@
+import { native } from './platform';
+
 export const icons: Record<string, string> = {
   home: '<path d="m3 10 9-7 9 7v10H3z"/><path d="M9 20v-7h6v7"/>',
   control: '<rect x="3" y="6" width="18" height="13" rx="4"/><path d="M7 10v5m-2-2h4m7-2h.01m2 4h.01"/>',
@@ -16,8 +18,20 @@ export const icon = (key: string) => `<svg viewBox="0 0 24 24" fill="none" strok
 const robotMark = `<svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 25 4 5-3 5m8-10-3 5 3 5" opacity=".45"/><rect x="5" y="14" width="25" height="12" rx="4"/><path d="m10 26-3 4 3 5m17-9 5 4-3 5"/><rect x="27" y="12" width="9" height="11" rx="3" fill="var(--pocket-accent)"/><path d="M12 14v-3m-2 0h7"/><circle cx="32" cy="17.5" r="1.4" fill="currentColor" stroke="none"/></svg>`;
 export type MobileNavigate = (screen: string) => void;
 
+// Switch the whole phone frame together with its mode label. The connection
+// link opens the picker only. It must never initiate a robot session.
+function changeMode(mode: 'preview' | 'connect'): void {
+  const url = new URL(location.href);
+  url.searchParams.delete(mode === 'preview' ? 'connect' : 'preview');
+  url.searchParams.set(mode, '1');
+  const target = window.name === 'go2-iphone-preview' && window.parent !== window ? window.parent : window;
+  target.location.assign(url.href);
+}
+
 export function renderHome(parent: HTMLElement, navigate: MobileNavigate, connected: boolean,
     preview: boolean, battery: number, localIp = '', canSetupWifi = false): void {
+  const demo = preview && !native;
+  const controls = connected || (preview && native);
   const home = document.createElement('main'); home.className = 'pocket-home';
   home.innerHTML = `
     <header class="pocket-header">
@@ -31,7 +45,8 @@ export function renderHome(parent: HTMLElement, navigate: MobileNavigate, connec
         <div class="pocket-hero-art" role="img" aria-label="Unitree Go2 robot"></div>
         <div class="pocket-robot-bottom"><div><small>YOUR ROBOT</small><strong>Go2 Pro</strong></div><span class="pocket-edition">02</span></div>
       </section>
-      <button class="pocket-primary" data-go="${connected || preview ? 'control' : 'connection'}">${icon(connected || preview ? 'control' : 'connect')}<span>${connected || preview ? 'Open controls' : 'Connect Go2'}<small>${connected || preview ? 'Drive, see and talk.' : 'Let’s get your robot ready.'}</small></span>${icon('arrow')}</button>
+      <button class="pocket-primary" data-go="${controls ? 'control' : 'connection'}">${icon(controls ? 'control' : 'connect')}<span>${controls ? 'Open controls' : 'Connect Go2'}<small>${controls ? 'Drive, see and talk.' : demo ? 'Choose your dog in live mode.' : 'Let’s get your robot ready.'}</small></span>${icon('arrow')}</button>
+      ${demo ? '<button class="pocket-preview-link" data-go="control">Open controls in demo mode</button>' : ''}
       <div class="pocket-telemetry"><div><small>Battery</small><strong>${connected && battery > 0 ? battery+'<em>%</em>' : '—'}</strong></div><div><small>Connection</small><strong>${preview ? 'Preview only' : connected ? 'Connected' : 'Not connected'}</strong></div></div>
       ${connected ? '<button class="pocket-disconnect" data-go="disconnect">Disconnect Go2</button>' : ''}
     </div><section class="pocket-shortcuts">
@@ -51,8 +66,11 @@ export function renderHome(parent: HTMLElement, navigate: MobileNavigate, connec
     network.querySelector('strong')!.textContent = localIp;
     network.classList.add('pocket-wifi-address');
   }
-  home.querySelectorAll<HTMLElement>('[data-go]').forEach(el => el.addEventListener('click', () => navigate(el.dataset.go!)));
-  home.querySelector('[data-preview]')?.addEventListener('click', () => { location.search = '?preview=1'; });
+  home.querySelectorAll<HTMLElement>('[data-go]').forEach(el => el.addEventListener('click', () => {
+    if (demo && el.dataset.go === 'connection') changeMode('connect');
+    else navigate(el.dataset.go!);
+  }));
+  home.querySelector('[data-preview]')?.addEventListener('click', () => changeMode('preview'));
   parent.appendChild(home);
 }
 

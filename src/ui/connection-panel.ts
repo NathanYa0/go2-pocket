@@ -1,9 +1,10 @@
 import type { ConnectionMode, ConnectionConfig } from '../types';
 import { MODE_LABELS, DEFAULT_AP_IP, DEFAULT_CONNECTION_MODE } from '../connection/modes';
-import { scanForRobots, type ScanResult } from '../connection/network-scan';
+import { checkGo2Address, homeNetworkIp, scanForRobots, type ScanResult } from '../connection/network-scan';
+import { Capacitor } from '@capacitor/core';
 import { cloudApi, type RobotDevice } from '../api/unitree-cloud';
 import { phoneName, wifiSettings } from '../mobile/native-device';
-import { dogAddress, dogProfiles, findSavedDogIp, preferredDog } from '../mobile/dog-profiles';
+import { desktopAddressHint, desktopDogGreeting, dogAddress, dogProfiles, findSavedDogIp, preferredDog } from '../mobile/dog-profiles';
 import { fullRobotSerial, validRobotIp } from '../connection/auto-discovery';
 
 export type ConnectHandler = (config: ConnectionConfig) => void;
@@ -30,6 +31,7 @@ export class ConnectionPanel {
   private setupApBtn!: HTMLButtonElement;
   private setupWifiBtn!: HTMLButtonElement;
   private localIp = '';
+  private readonly desktop = !Capacitor.isNativePlatform();
   private previousMode: ConnectionMode = DEFAULT_CONNECTION_MODE;
   private scanGeneration = 0;
   private scanController?: AbortController;
@@ -156,8 +158,9 @@ export class ConnectionPanel {
     }
     this.restoreAddress();
     this.ipInput.addEventListener('input', () => {
-      // A typed address has no verified serial until a new discovery.
-      if (this.dogSelect.value) this.discoveredSn = '';
+      // A pending scan belongs to the old value. Never let it overwrite a new address.
+      this.resetScan();
+      this.discoveredSn = '';
     });
 
     this.modeSelect.addEventListener('change', () => this.updateVisibility());
@@ -177,9 +180,10 @@ export class ConnectionPanel {
   }
 
   private restoreAddress(): void {
+    const hint = this.desktop && cloudApi.connectFamily === 'Go2' ? desktopAddressHint() : '';
     if (this.dogSelect.value) {
       const { ip, sn } = dogAddress(this.dogSelect.value);
-      this.ipInput.value = this.localIp = ip;
+      this.ipInput.value = this.localIp = ip || hint;
       this.discoveredSn = sn;
       return;
     }
@@ -195,6 +199,9 @@ export class ConnectionPanel {
         this.localIp = this.ipInput.value;
       }
     } catch { /* ignore */ }
+    // Optional local dev hint for Wi-Fi networks that suppress discovery.
+    // Never include a development address in a production or native build.
+    if (!this.localIp) this.localIp = this.ipInput.value = hint;
   }
 
   private resetScan(): void {
@@ -221,7 +228,7 @@ export class ConnectionPanel {
     this.container.querySelector<HTMLElement>('#dog-hint')!.hidden = !this.dogSelect.value || this.dogSelect.value === 'choose';
     this.networkHelp.hidden = isRemote;
     this.setupApBtn.hidden = mode !== 'AP';
-    this.setupWifiBtn.hidden = mode !== 'AP' || !this.dogSelect.value || this.dogSelect.value === 'choose';
+    this.setupWifiBtn.hidden = this.desktop || mode !== 'AP' || !this.dogSelect.value || this.dogSelect.value === 'choose';
     this.connectBtn.className = this.setupWifiBtn.hidden ? 'btn-connect' : 'btn-scan pocket-setup-ap';
     if (!this.connectBtn.disabled) this.connectBtn.textContent = this.setupWifiBtn.hidden ? 'Connect' : 'Connect for driving only';
     this.scanBtn.hidden = mode === 'AP';
@@ -229,9 +236,11 @@ export class ConnectionPanel {
     try { hotspotName = localStorage.getItem('go2_hotspot_ssid') || hotspotName; } catch { /* ignore */ }
     this.networkHelp.textContent = mode === 'AP'
       ? this.setupWifiBtn.hidden
-        ? `Join ${hotspotName} in ${wifiSettings}, then tap Connect.\nCan’t see the hotspot? Set it up below.`
+        ? `Join ${hotspotName} in ${this.desktop ? 'your computer’s Wi-Fi settings' : wifiSettings}, then tap Connect.\nCan’t see the hotspot? Set it up below.`
         : `Keep Bluetooth on for setup. You can stay on home Wi-Fi or join your dog’s hotspot in ${wifiSettings}. Driving directly requires the hotspot.`
-      : `Connect your ${phoneName} and Go2 to the same home Wi-Fi. If Find Go2 finds nothing, enter the robot IP address directly.`;
+      : this.desktop && cloudApi.connectFamily === 'Go2'
+        ? 'Join the same Wi-Fi as Go2. Enter the Go2 Wi-Fi address from your iPhone or leave it blank to search.'
+        : `Connect your ${phoneName} and Go2 to the same home Wi-Fi. If Find Go2 finds nothing, enter the robot IP address directly.`;
 
     // Keep the login hint visible even when Remote is disabled.
     const remoteOpt = Array.from(this.modeSelect.options).find(o => o.value === 'STA-T');
@@ -358,7 +367,7 @@ export class ConnectionPanel {
         mode,
         ip,
         dogProfileId: dogProfileId || undefined,
-        ...(setupHomeWifi && mode === 'AP' && dogProfileId ? { setupHomeWifi: true } : {}),
+        ...(setupHomeWifi && !this.desktop && mode === 'AP' && dogProfileId ? { setupHomeWifi: true } : {}),
         token: '',
         serialNumber: sn,
         email: '',
@@ -392,6 +401,20 @@ export class ConnectionPanel {
     if (fullRobotSerial(typedSn)) targetSns.add(typedSn);
 
     try {
+      const ip = this.ipInput.value.trim();
+      const dog = dogProfiles.find(d => d.id === this.dogSelect.value);
+      if (this.desktop && cloudApi.connectFamily === 'Go2' && homeNetworkIp(ip)) {
+        this.setStatus(`Checking ${dog?.name ?? 'Go2'} at ${ip}…`);
+        const reachable = dog ? await desktopDogGreeting(dog.id, ip, controller.signal)
+          : await checkGo2Address(ip, controller.signal);
+        if (generation !== this.scanGeneration) return;
+        if (reachable) {
+          this.setStatus(dog ? `Verified ${dog.name} at ${ip}. Click Connect.`
+            : `Go2 responded at ${ip}. Click Connect to continue.`, 'success');
+          return;
+        }
+        this.setStatus(`No reply at ${ip}. Searching this network…`);
+      }
       // Run scans in sequence; they share a single UDP reply port.
       const all: ScanResult[][] = [];
       for (const sn of [...targetSns, undefined]) {
@@ -408,7 +431,6 @@ export class ConnectionPanel {
         }
       }
       const results = Array.from(seen.values());
-      const dog = dogProfiles.find(d => d.id === this.dogSelect.value);
       if (!results.length && dog) {
         this.setStatus(`Checking for ${dog.name} directly on this Wi-Fi…`);
         const ip = await findSavedDogIp(dog.id, controller.signal);
@@ -420,7 +442,10 @@ export class ConnectionPanel {
         }
       }
       if (results.length === 0) {
-        this.setStatus('Search found no Go2. Check that both devices use the same Wi-Fi, or enter the robot IP address directly.', 'error');
+        this.setStatus(this.desktop && cloudApi.connectFamily === 'Go2'
+          ? ip ? `No Go2 reply at ${ip} or on this network. Check the address and the Mac’s Local Network access.`
+            : 'No discovery reply. Type the Go2 Wi-Fi address from the iPhone app, then click Find Go2.'
+          : 'Search found no Go2. Check that both devices use the same Wi-Fi, or enter the robot IP address directly.', 'error');
         return;
       }
       // Single hit: populate IP + SN, no list needed.
