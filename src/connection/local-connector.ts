@@ -8,6 +8,7 @@ import { WebRTCConnection } from './webrtc';
 import { cloudApi } from '../api/unitree-cloud';
 import { getCachedAesKey, setCachedAesKey, clearCachedAesKey } from '../api/aes-key-derive';
 import { log } from '../ui/logger';
+import { findSavedDogIp, readDogKey } from '../mobile/dog-profiles';
 
 // Log prefix follows the active family at call time so a Go2 vs G1
 // connection attempt is distinguishable in DevTools.
@@ -47,7 +48,20 @@ async function decryptData1(
   sn: string,
   promptKey?: AesKeyPrompter,
   onStep?: (msg: string) => void,
+  dogProfileId?: string,
 ): Promise<string> {
+  // An explicit dog selection takes precedence over account and manual keys.
+  // Never try a different key or change the serial cache if it doesn't match.
+  if (dogProfileId) {
+    if (resp.data2 !== 3) throw new Error(LEGACY_DOG_MESSAGE);
+    onStep?.('Checking the selected dog’s saved key…');
+    const key = await readDogKey(dogProfileId);
+    try {
+      return await aesGcmDecrypt(resp.data1, hexToBytes(key));
+    } catch {
+      throw new Error('The saved key didn’t match this Go2. Check the dog and robot address, or choose “Account or manual key”.');
+    }
+  }
   if (resp.data2 === 2) {
     return await aesGcmDecrypt(resp.data1);
   }
@@ -91,19 +105,55 @@ async function decryptData1(
   return resp.data1;
 }
 
+function notifyRobot(ip: string, signal?: AbortSignal): Promise<Response> {
+  return fetch(proxyUrl('/con_notify'), {
+    method: 'POST',
+    headers: proxyHeaders(`${ip}:${LOCAL_PORT}`),
+    signal,
+  });
+}
+
+/** Wi-Fi setup needs only the authenticated hotspot greeting, never a video
+ * or driving session. An unavailable hotspot can be replaced by a fresh
+ * Bluetooth verification. A conflicting identity must stop setup. */
+export async function verifySetupHotspot(ip: string, dogProfileId: string, signal: AbortSignal): Promise<boolean> {
+  if (!dogProfileId) throw new Error('Select a saved dog first.');
+  const probe = new AbortController();
+  const stop = () => probe.abort();
+  const timeout = setTimeout(stop, 5000);
+  signal.addEventListener('abort', stop, { once: true });
+  let greeting: ConNotifyResponse;
+  try {
+    if (signal.aborted) return false;
+    const response = await notifyRobot(ip, probe.signal);
+    if (!response.ok || probe.signal.aborted) return false;
+    greeting = JSON.parse(atob(await response.text()));
+    if (!greeting || typeof greeting.data1 !== 'string' || probe.signal.aborted) return false;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener('abort', stop);
+  }
+  // Keep identity errors out of the transport fallback above.
+  await decryptData1(greeting, '', undefined, undefined, dogProfileId);
+  return !signal.aborted;
+}
+
 async function detectPort(ip: string): Promise<'new' | 'old'> {
   // Try port 9991 first (newer firmware), then 8081 (older firmware)
+  let status = 0;
   try {
-    const resp = await fetch(proxyUrl('/con_notify'), {
-      method: 'POST',
-      headers: proxyHeaders(`${ip}:${LOCAL_PORT}`),
-      signal: AbortSignal.timeout(3000),
-    });
+    const resp = await notifyRobot(ip, AbortSignal.timeout(5000));
     if (resp.ok) {
       log.webrtc.info(`${tag()} Port ${LOCAL_PORT} available (new method)`);
       return 'new';
     }
+    status = resp.status;
   } catch { /* port not available */ }
+  if (status === 403 || status === 429 || status === 504) {
+    throw new Error(`con_notify failed: HTTP ${status}`);
+  }
 
   try {
     const resp = await fetch(proxyUrl('/'), {
@@ -121,24 +171,30 @@ async function detectPort(ip: string): Promise<'new' | 'old'> {
   throw new Error(`Robot not responding at ${ip} — verify IP and that the robot is powered on`);
 }
 
+const LEGACY_DOG_MESSAGE = 'This Go2 does not request a saved key. Select “Account or manual key” to connect without a dog profile.';
+
 export async function connectLocal(
   ip: string,
   mode: 'AP' | 'STA-L',
   callbacks: ConnectionCallbacks,
   onStep?: (msg: string) => void,
-  opts: { sn?: string; promptKey?: AesKeyPrompter; signal?: AbortSignal; onResolved?: (robot: FoundRobot) => void } = {},
+  opts: { sn?: string; dogProfileId?: string; promptKey?: AesKeyPrompter; signal?: AbortSignal; onResolved?: (robot: FoundRobot) => void } = {},
 ): Promise<WebRTCConnection> {
   log.webrtc.info(`${tag()} Connecting to ${ip} in ${mode} mode...`);
 
   onStep?.(`Detecting robot at ${ip}...`);
   let method: 'new' | 'old';
   if (mode === 'STA-L') {
+    const dogId = opts.dogProfileId;
     const robot = await discoverLocalRobot({ ip, sn: opts.sn || '', signal: opts.signal,
-      probe: detectPort, discover: sn => scanForRobots(cloudApi.connectFamily, undefined, sn), status: onStep });
+      probe: detectPort, discover: sn => scanForRobots(cloudApi.connectFamily, undefined, sn, !!dogId),
+      findVerified: dogId ? () => findSavedDogIp(dogId, opts.signal ?? new AbortController().signal) : undefined,
+      status: onStep });
     ip = robot.ip; opts.sn = robot.sn; method = robot.method;
     opts.onResolved?.(robot);
   } else { method = await detectPort(ip); }
   if (opts.signal?.aborted) throw new DOMException('Connection cancelled', 'AbortError');
+  if (opts.dogProfileId && method === 'old') throw new Error(LEGACY_DOG_MESSAGE);
   log.webrtc.info(`${tag()} Using ${method} method`);
 
   onStep?.('Creating WebRTC offer...');
@@ -162,7 +218,7 @@ export async function connectLocal(
 
     onStep?.('Exchanging SDP with robot...');
     if (method === 'new') {
-      answerSdp = await exchangeSdpNew(ip, sdpPayload, opts.sn ?? '', opts.promptKey, onStep);
+      answerSdp = await exchangeSdpNew(ip, sdpPayload, opts.sn ?? '', opts.promptKey, onStep, opts.dogProfileId);
     } else {
       answerSdp = await exchangeSdpOld(ip, sdpPayload);
     }
@@ -198,15 +254,13 @@ async function exchangeSdpNew(
   sn: string,
   promptKey?: AesKeyPrompter,
   onStep?: (msg: string) => void,
+  dogProfileId?: string,
 ): Promise<string> {
   const host = `${ip}:${LOCAL_PORT}`;
 
   // Step 1: con_notify — get public key
   log.webrtc.info(`${tag()} Sending con_notify to ${host}...`);
-  const notifyResp = await fetch(proxyUrl('/con_notify'), {
-    method: 'POST',
-    headers: proxyHeaders(host),
-  });
+  const notifyResp = await notifyRobot(ip);
 
   if (!notifyResp.ok) {
     throw new Error(`con_notify failed: HTTP ${notifyResp.status}`);
@@ -216,7 +270,7 @@ async function exchangeSdpNew(
   const notifyJson: ConNotifyResponse = JSON.parse(atob(notifyB64));
   log.webrtc.info(`${tag()} con_notify response: data2=${notifyJson.data2}, data1 length=${notifyJson.data1.length}`);
 
-  const data1 = await decryptData1(notifyJson, sn, promptKey, onStep);
+  const data1 = await decryptData1(notifyJson, sn, promptKey, onStep, dogProfileId);
   log.webrtc.info(`${tag()} Decrypted data1 length: ${data1.length}`);
 
   // Extract public key (strip 10-char padding each end)
@@ -229,7 +283,6 @@ async function exchangeSdpNew(
 
   // Step 2: con_ing — encrypted SDP exchange
   const aesKey = generateAesKey();
-  log.webrtc.info(`${tag()} AES key: ${aesKey}`);
 
   const encryptedSdp = await aesEncrypt(JSON.stringify(payload), aesKey);
   const encryptedKey = rsaEncrypt(aesKey, publicKey);

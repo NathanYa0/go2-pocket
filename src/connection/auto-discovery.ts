@@ -10,6 +10,7 @@ interface Options {
   ip: string; sn: string; signal?: AbortSignal;
   probe(ip: string): Promise<LocalMethod>;
   discover(sn?: string): Promise<FoundRobot[]>;
+  findVerified?(): Promise<string>;
   status?(message: string): void;
 }
 function check(signal?: AbortSignal): void { if (signal?.aborted) throw new DOMException('Connection cancelled', 'AbortError'); }
@@ -33,6 +34,15 @@ export async function discoverLocalRobot(o: Options): Promise<FoundRobot & { met
       if (validRobotIp(r.ip) && fullRobotSerial(r.sn) && (!serial || r.sn === serial)) unique.set(`${r.sn}/${r.ip}`, r);
     }
     const robots = [...unique.values()];
+    if (round === 0 && !robots.length && o.findVerified) {
+      o.status?.('Checking for the selected dog directly on Wi-Fi…');
+      const ip = await o.findVerified();
+      check(o.signal);
+      if (ip && validRobotIp(ip) && !found.some(r => r.ip === ip && serial && r.sn !== serial)) {
+        // The named dog verified a current V3 con_notify greeting.
+        return { ip, sn: serial || '', method: 'new' };
+      }
+    }
     const identities = new Set(robots.map(r => r.sn));
     if (!serial && identities.size > 1) throw new Error('Several robots found. Use Find Go2 to select your dog, then Connect.');
     for (const r of robots) {

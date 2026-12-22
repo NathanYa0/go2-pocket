@@ -19,8 +19,11 @@ assert.deepEqual(Buffer.from(wrapped.slice(14,30)),nativeGCM.getAuthTag());
 assert.deepEqual(Buffer.from(wrapped.slice(31,-1)),encryptedGCM);
 assert.equal(wrapped.reduce((a,b) => a+b,0)&255,0);
 assert.deepEqual(decryptGcm(wrapped,secret.toString('hex')),payload);
+assert.deepEqual(decryptGcm(wrapped.slice(0,-1),secret.toString('hex')),payload);
+assert.equal(decryptGcm(wrapped.slice(0,-2),secret.toString('hex')),null);
 const corrupt = wrapped.slice();corrupt[15]^=1;
 assert.equal(decryptGcm(corrupt,secret.toString('hex')),null);
+assert.equal(decryptGcm(corrupt.slice(0,-1),secret.toString('hex')),null);
 assert.equal(decryptGcm(wrapped.slice(0,32),secret.toString('hex')),null);
 assert.equal(probe(0xf1).reduce((a,b) => a+b,0)&255,0);
 

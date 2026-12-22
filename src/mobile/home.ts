@@ -17,7 +17,7 @@ const robotMark = `<svg viewBox="0 0 40 40" fill="none" stroke="currentColor" st
 export type MobileNavigate = (screen: string) => void;
 
 export function renderHome(parent: HTMLElement, navigate: MobileNavigate, connected: boolean,
-    preview: boolean, battery: number): void {
+    preview: boolean, battery: number, localIp = '', canSetupWifi = false): void {
   const home = document.createElement('main'); home.className = 'pocket-home';
   home.innerHTML = `
     <header class="pocket-header">
@@ -39,12 +39,18 @@ export function renderHome(parent: HTMLElement, navigate: MobileNavigate, connec
       <div class="pocket-feature-grid">
         <button data-go="auto-mapping"><span class="feature-icon mint">${icon('mapping')}</span><strong>Maps</strong><small>See the space around Go2.</small>${icon('arrow')}</button>
         <button data-go="audio"><span class="feature-icon peach">${icon('audio')}</span><strong>Sound & voice</strong><small>Talk, record and play.</small>${icon('arrow')}</button>
-        <button data-go="bt"><span class="feature-icon lilac">${icon('bt')}</span><strong>Wi-Fi setup</strong><small>Connect your robot.</small>${icon('arrow')}</button>
+        <button data-go="${canSetupWifi ? 'home-wifi' : 'bt'}"><span class="feature-icon lilac">${icon('bt')}</span><strong>Wi-Fi setup</strong><small>${canSetupWifi ? 'Move Go2 to home Wi-Fi.' : 'Connect your robot.'}</small>${icon('arrow')}</button>
         <button data-go="status"><span class="feature-icon sand">${icon('status')}</span><strong>Robot health</strong><small>Check how Go2 is doing.</small>${icon('arrow')}</button>
       </div>
       <p class="pocket-home-note">Everything you need. A little closer.</p>
       ${!connected && !preview ? '<button class="pocket-preview-link" data-preview>Take a look around first →</button>' : ''}
     </section></div>`;
+  if (connected && localIp) {
+    const network = home.querySelector<HTMLElement>('.pocket-telemetry > div:last-child')!;
+    network.querySelector('small')!.textContent = 'Go2 Wi-Fi address';
+    network.querySelector('strong')!.textContent = localIp;
+    network.classList.add('pocket-wifi-address');
+  }
   home.querySelectorAll<HTMLElement>('[data-go]').forEach(el => el.addEventListener('click', () => navigate(el.dataset.go!)));
   home.querySelector('[data-preview]')?.addEventListener('click', () => { location.search = '?preview=1'; });
   parent.appendChild(home);

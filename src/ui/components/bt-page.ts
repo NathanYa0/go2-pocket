@@ -4,10 +4,13 @@
  * Scan / Connect / Disconnect / WiFi-config controls.
  */
 
+import { wifiRegionControl } from './wifi-regions';
 import { btBackend } from '../../api/bt-backend';
 import { getCachedAesKey, setCachedAesKey } from '../../api/aes-key-derive';
 import { makeCopyButton } from './copy-button';
 import { phoneName, wifiSettings } from '../../mobile/native-device';
+import { dogForDevice } from '../../mobile/dog-profiles';
+import { HomeWifiFields } from '../../mobile/home-wifi-fields';
 
 const BLE_API = '/ble-api';
 
@@ -38,6 +41,12 @@ interface RemoteState {
 // page is independent of the Connect-screen family selection. Survives
 // popup close/reopen.
 const robotNameByAddress: Map<string, string> = new Map();
+
+// Only replace the displayed label. Protocol detection and the default
+// hotspot SSID both depend on the original Bluetooth advertisement.
+function robotLabel(name: string): string {
+  return name ? dogForDevice(name)?.name ?? name : '';
+}
 
 // Module-level cache for the popup's /info + /v3/* results, keyed by the
 // connected BLE address. Survives close/reopen so the panel can paint the
@@ -73,6 +82,7 @@ export class BtPage {
   // Wired by the WiFi form so the AES gate / /info refresh can re-enable
   // it when V3 GCM actually starts decrypting.
   private wifiGateApply: ((enabled: boolean) => void) | null = null;
+  private wifiFields?: HomeWifiFields;
   // Set by updateRobotSection so the AES gate (and any future caller)
   // can refresh just /info without rebuilding the entire panel — a full
   // rebuild while the user is typing in the AES input ejects focus and
@@ -129,6 +139,9 @@ export class BtPage {
   }
 
   destroy(): void {
+    this.wifiGateApply = null;
+    this.wifiFields?.destroy();
+    this.wifiFields = undefined;
     this.aesGateCleanup?.(); this.aesGateCleanup = null;
     this.unsubStatus?.(); this.unsubStatus = null;
     this.unsubAdapters?.(); this.unsubAdapters = null;
@@ -364,6 +377,9 @@ export class BtPage {
       return;
     }
     this.lastRenderedRobotAddr = currentAddr;
+    this.wifiGateApply = null;
+    this.wifiFields?.destroy();
+    this.wifiFields = undefined;
     this.aesGateCleanup?.(); this.aesGateCleanup = null;
     this.aesGateSetSerial = null;
 
@@ -384,9 +400,11 @@ export class BtPage {
     this.updateEmptyPlaceholder();
 
     // Robot header
+    const robotName = robotNameByAddress.get(currentAddr) || '';
+    const label = robotLabel(robotName);
     const subHeader = document.createElement('div');
-    subHeader.style.cssText = 'font-size:10px;font-weight:600;color:#4fc3f7;text-transform:uppercase;letter-spacing:0.8px;margin-bottom:6px;';
-    subHeader.textContent = 'Bluetooth connected';
+    subHeader.style.cssText = 'font-size:10px;font-weight:600;color:#4fc3f7;overflow-wrap:anywhere;letter-spacing:0.8px;margin-bottom:6px;';
+    subHeader.textContent = label ? `${label} · Bluetooth connected` : 'Bluetooth connected';
     this.robotBody.appendChild(subHeader);
     const diagnostics = document.createElement('details');
     diagnostics.className = 'pocket-diagnostics';
@@ -474,7 +492,6 @@ export class BtPage {
     // When the name isn't known (e.g. reconnect across popup close
     // without rescanning), default to *no probe* — the user can hit
     // Scan once to repopulate the cache.
-    const robotName = robotNameByAddress.get(currentAddr) || '';
     const probeV3 = /^(G1|Go2)[_\W]/i.test(robotName);
     const v3Rows = document.createElement('div');
     v3Rows.style.cssText = 'font-size:11px;color:#888;margin-bottom:10px;font-family:monospace;line-height:1.6;';
@@ -570,25 +587,28 @@ export class BtPage {
 
     const ssidInput = this.wifiInput('SSID', 'text');
     const pwdInput = this.wifiInput('Password', 'password');
-    // This password belongs to the robot's WiFi, not to the user — don't let the
-    // browser autofill it with saved account credentials and don't save it.
+    // Keep account autofill away from the home and generated hotspot passwords.
+    for (const field of [ssidInput.input, pwdInput.input]) {
+      field.autocapitalize = 'none';
+      field.spellcheck = false;
+      field.setAttribute('autocorrect', 'off');
+    }
     pwdInput.input.autocomplete = 'off';
     pwdInput.input.setAttribute('data-lpignore', 'true');  // LastPass hint
-    const countrySelect = this.wifiCountrySelect();
+    const countrySelect = wifiRegionControl();
     // Wrap in a <form> so Chrome doesn't warn about a standalone password field.
     const wifiForm = document.createElement('form');
     wifiForm.autocomplete = 'off';
     wifiForm.addEventListener('submit', (e) => e.preventDefault());
     wifiForm.appendChild(ssidInput.wrap);
     wifiForm.appendChild(pwdInput.wrap);
-    diagnostics.appendChild(countrySelect.wrap);
     const showPassword = document.createElement('label');
     showPassword.className = 'pocket-password-toggle';
     const showPasswordCheck = document.createElement('input');
     showPasswordCheck.type = 'checkbox';
     showPasswordCheck.addEventListener('change', () => { pwdInput.input.type = showPasswordCheck.checked ? 'text' : 'password'; });
     showPassword.append(showPasswordCheck, document.createTextNode('Show Wi-Fi password'));
-    wifiForm.appendChild(showPassword);
+    wifiForm.append(showPassword, countrySelect.wrap);
     this.robotBody.appendChild(wifiForm);
 
     const modeHelp = document.createElement('p');
@@ -617,9 +637,10 @@ export class BtPage {
     const applyRow = document.createElement('div');
     applyRow.style.cssText = 'display:flex;gap:6px;margin-top:6px;';
     const applyBtn = this.button('Apply WiFi', async () => {
-      const ssid = ssidInput.input.value.trim();
-      if (!ssid) { wifiStatus.textContent = 'SSID required'; wifiStatus.style.color = '#ef5350'; return; }
+      const ssid = ssidInput.input.value;
+      if (!ssid.trim()) { wifiStatus.textContent = 'SSID required'; wifiStatus.style.color = '#ef5350'; return; }
       const requestedAp = apMode;
+      const home = requestedAp ? undefined : this.wifiFields;
       const password = pwdInput.input.value;
       if (requestedAp && !/^[\x20-\x7e]{8,63}$/.test(password)) {
         wifiStatus.textContent = 'Use a hotspot password with 8–63 English letters, numbers or symbols.';
@@ -630,6 +651,7 @@ export class BtPage {
         wifiStatus.style.color = '#ef5350'; return;
       }
       applying = true;
+      home?.submitting();
       this.refreshWifiGate();
       applyBtn.disabled = true;
       applyBtn.textContent = 'Applying...';
@@ -649,9 +671,11 @@ export class BtPage {
           body: JSON.stringify({ ssid, password, ap_mode: requestedAp, country: countrySelect.select.value }),
         }, 60000);
         if (resp.success) {
+          const saved = await home?.confirmed(ssid, password);
           wifiStatus.textContent = requestedAp
             ? `Step 3 · Open ${wifiSettings}. Join “${ssid}” with the password above, then return here.`
             : `Home Wi-Fi configured. Connect your ${phoneName} to the same network, then use Local Network.`;
+          if (saved === false) wifiStatus.textContent += ' Couldn’t remember Wi-Fi on this iPhone.';
           wifiStatus.style.color = '#66bb6a';
           continueBtn.hidden = !requestedAp;
           if (requestedAp) {
@@ -710,9 +734,16 @@ export class BtPage {
     let applying = false;
     const setMode = (nextAp: boolean) => {
       if (applying) return;
-      credentials[apMode ? 'hotspot' : 'home'] = { ssid: ssidInput.input.value, password: pwdInput.input.value };
+      if (this.wifiFields) {
+        this.wifiFields.destroy();
+        this.wifiFields = undefined;
+      } else {
+        credentials[apMode ? 'hotspot' : 'home'] = { ssid: ssidInput.input.value, password: pwdInput.input.value };
+      }
       apMode = nextAp;
       const values = credentials[apMode ? 'hotspot' : 'home'];
+      showPasswordCheck.checked = false;
+      pwdInput.input.type = 'password';
       ssidInput.input.value = values.ssid;
       pwdInput.input.value = values.password;
       applyMode(staBtn, !apMode); applyMode(apBtn, apMode);
@@ -725,9 +756,10 @@ export class BtPage {
       continueBtn.hidden = true;
       applyRow.hidden = false;
       wifiStatus.textContent = '';
+      this.refreshWifiGate();
     };
-    staBtn.addEventListener('click', () => setMode(false));
-    apBtn.addEventListener('click', () => setMode(true));
+    staBtn.addEventListener('click', () => { if (apMode) setMode(false); });
+    apBtn.addEventListener('click', () => { if (!apMode) setMode(true); });
     setMode(this.setupHotspot);
 
     // WiFi gate: V1/V2 firmware is always enabled; V3 firmware stays
@@ -737,13 +769,17 @@ export class BtPage {
     // button stays clickable in either case.
     const setWifiEnabled = (enabled: boolean): void => {
       const dim = enabled ? '' : '0.4';
-      [ssidInput.input, pwdInput.input, countrySelect.select, applyBtn].forEach((el) => {
+      [ssidInput.input, pwdInput.input, countrySelect.select, showPasswordCheck, applyBtn].forEach((el) => {
         (el as HTMLInputElement | HTMLSelectElement | HTMLButtonElement).disabled = !enabled || applying;
       });
       [ssidInput.wrap, pwdInput.wrap, countrySelect.wrap, applyBtn].forEach((el) => {
         (el as HTMLElement).style.opacity = dim;
       });
       [staBtn, apBtn, confirmCheck].forEach((b) => { b.disabled = !enabled || applying; b.style.opacity = dim; });
+      if (!apMode && enabled && !applying) {
+        this.wifiFields ??= HomeWifiFields.attach(ssidInput.input, pwdInput.input, showPasswordCheck);
+      }
+      this.wifiFields?.setDisabled(!enabled || applying);
     };
     this.wifiGateApply = setWifiEnabled;
     if (aesGate) {
@@ -896,73 +932,6 @@ export class BtPage {
     input.style.cssText = 'width:100%;padding:6px 8px;border-radius:4px;font-size:12px;box-sizing:border-box;';
     wrap.appendChild(input);
     return { wrap, input };
-  }
-
-  private wifiCountrySelect(): { wrap: HTMLElement; select: HTMLSelectElement } {
-    // Common WiFi regulatory codes (ISO 3166-1 alpha-2). Linux wireless-regdb accepts 200+;
-    // this is a curated subset covering North America, Europe, APAC, and major markets.
-    // The firmware delegates validation to the kernel regulatory database — any code
-    // supported by `iw reg set` will work; unknown codes are silently ignored.
-    const countries: Array<[string, string]> = [
-      ['US', 'United States'],
-      ['CA', 'Canada'],
-      ['MX', 'Mexico'],
-      ['GB', 'United Kingdom'],
-      ['DE', 'Germany'],
-      ['FR', 'France'],
-      ['IT', 'Italy'],
-      ['ES', 'Spain'],
-      ['NL', 'Netherlands'],
-      ['BE', 'Belgium'],
-      ['PL', 'Poland'],
-      ['SE', 'Sweden'],
-      ['NO', 'Norway'],
-      ['FI', 'Finland'],
-      ['DK', 'Denmark'],
-      ['CH', 'Switzerland'],
-      ['AT', 'Austria'],
-      ['IE', 'Ireland'],
-      ['PT', 'Portugal'],
-      ['CZ', 'Czech Republic'],
-      ['GR', 'Greece'],
-      ['RO', 'Romania'],
-      ['JP', 'Japan'],
-      ['KR', 'South Korea'],
-      ['CN', 'China'],
-      ['TW', 'Taiwan'],
-      ['HK', 'Hong Kong'],
-      ['SG', 'Singapore'],
-      ['IN', 'India'],
-      ['AU', 'Australia'],
-      ['NZ', 'New Zealand'],
-      ['BR', 'Brazil'],
-      ['AR', 'Argentina'],
-      ['ZA', 'South Africa'],
-      ['IL', 'Israel'],
-      ['AE', 'United Arab Emirates'],
-      ['SA', 'Saudi Arabia'],
-      ['TR', 'Turkey'],
-      ['RU', 'Russia'],
-      ['UA', 'Ukraine'],
-    ];
-    const wrap = document.createElement('div');
-    wrap.style.cssText = 'margin-bottom:6px;';
-    const lbl = document.createElement('label');
-    lbl.style.cssText = 'display:block;font-size:10px;color:#666;margin-bottom:2px;';
-    lbl.textContent = 'Region';
-    wrap.appendChild(lbl);
-    const select = document.createElement('select');
-    select.className = 'bt-field';
-    select.style.cssText = 'width:100%;padding:6px 8px;border-radius:4px;font-size:12px;box-sizing:border-box;cursor:pointer;';
-    for (const [code, name] of countries) {
-      const opt = document.createElement('option');
-      opt.value = code;
-      opt.textContent = `${code} — ${name}`;
-      if (code === 'US') opt.selected = true;
-      select.appendChild(opt);
-    }
-    wrap.appendChild(select);
-    return { wrap, select };
   }
 
   private updateRemoteSection(): void {
@@ -1217,7 +1186,7 @@ export class BtPage {
       // without depending on the user's Connect-screen family setting.
       if (robot.address && robot.name) robotNameByAddress.set(robot.address, robot.name);
       this.resultsDiv.appendChild(this.deviceRow(
-        '\u{1F916}', robot.name, robot.address, robot.rssi, 'Robot',
+        '\u{1F916}', robotLabel(robot.name), robot.address, robot.rssi, 'Robot',
       ));
     }
     for (const remote of data.remotes) {
@@ -1282,7 +1251,7 @@ export class BtPage {
     row.innerHTML = `
       <div style="font-size:18px;width:22px;text-align:center;">${icon}</div>
       <div style="flex:1;min-width:0;">
-        <div style="font-weight:600;font-size:12px;">${this.esc(name)} <span style="font-size:10px;color:#666;font-weight:400;">${this.esc(type)}</span></div>
+        <div style="font-weight:600;font-size:12px;overflow-wrap:anywhere;">${this.esc(name)} <span style="font-size:10px;color:#666;font-weight:400;">${this.esc(type)}</span></div>
         <div class="pocket-device-id" style="font-size:10px;color:#666;font-family:monospace;">${this.esc(address)} · RSSI: ${rssi ?? '?'}</div>
       </div>
       <div data-device-action style="display:flex;align-items:center;"></div>

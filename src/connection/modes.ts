@@ -1,8 +1,9 @@
 import type { ConnectionMode } from '../types';
 
+export const DEFAULT_CONNECTION_MODE: ConnectionMode = 'AP';
 export const MODE_LABELS: Record<ConnectionMode, string> = {
+  'AP': 'Access Point (direct)',
   'STA-L': 'Local Network',
-  'AP': 'Access Point (Direct)',
   'STA-T': 'Remote',
 };
 

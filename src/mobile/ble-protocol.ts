@@ -29,7 +29,9 @@ export function gcm(raw: Uint8Array, hexKey: string, nonce = crypto.getRandomVal
 }
 export function decryptGcm(raw: Uint8Array, hexKey: string): Uint8Array | null {
   if (raw.length < 33 || raw[0] !== 12 || raw[13] !== 16) return null;
-  const n = raw[30]; if (31+n+1 > raw.length || n < 4) return null;
+  // As in the desktop client, accept a complete authenticated packet with
+  // or without a trailing BLE transport checksum. Require all ciphertext.
+  const n = raw[30]; if (31+n > raw.length || n < 4) return null;
   const cipher = forge.cipher.createDecipher('AES-GCM', forge.util.hexToBytes(hexKey));
   cipher.start({ iv: binary(raw.slice(1, 13)), tagLength: 128,
     tag: forge.util.createBuffer(binary(raw.slice(14, 30))) });

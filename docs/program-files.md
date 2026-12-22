@@ -28,7 +28,7 @@ the downloaded program in Pocket does not use Jupyter or Python.
    ```
 
 4. Connect the Mac to Go2's hotspot. Open **http://127.0.0.1:5187**, select
-   **Access Point (Direct)**, and connect. Open **Drive → Open Program**.
+   **Access Point (direct)**, and connect. Open **Drive → Open Program**.
 5. Select the downloaded file. **Test (no movement)** previews its sequence
    using the editable pretend words/person inputs. It does not record audio,
    detect people, or send robot commands.

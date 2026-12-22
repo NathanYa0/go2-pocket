@@ -15,7 +15,9 @@ export async function installPlatform(): Promise<void> {
     if (preview && (url.pathname === '/scan' || /^\/(robot-api|ble-api|unitree-api)\//.test(path))) {
       return Response.json({ detail: 'Preview does not connect to a robot. Leave preview to connect.' }, { status: 409 });
     }
-    if (!native || url.origin !== location.origin) return browserFetch(input, init);
+    // A custom scheme such as capacitor://localhost can have an opaque
+    // origin. Route only requests to this exact app scheme and host.
+    if (!native || url.protocol !== location.protocol || url.host !== location.host) return browserFetch(input, init);
     const req = new Request(input, init);
     if (url.pathname === '/scan') {
       const result = await Discovery.scan({ family: url.searchParams.get('family') || 'Go2',
@@ -28,10 +30,11 @@ export async function installPlatform(): Promise<void> {
     }
     const route = nativeRoute(path, req.headers);
     if (!route) return browserFetch(input, init);
+    const data = ['GET', 'HEAD'].includes(req.method) ? undefined : await req.text();
     if (req.signal.aborted) throw new DOMException('Aborted', 'AbortError');
     // Native responses are always fetched as bytes: cloud replies can be encrypted binary.
     const pending = CapacitorHttp.request({ url: route.url, method: req.method, headers: route.headers,
-      data: ['GET', 'HEAD'].includes(req.method) ? undefined : await req.text(),
+      data: data || undefined,
       responseType: 'arraybuffer', connectTimeout: 10_000, readTimeout: 30_000 });
     let abortHandler: () => void = () => {};
     try {
@@ -54,7 +57,7 @@ export async function installPlatform(): Promise<void> {
   };
   if (native) {
     await NativeApp.addListener('appStateChange', ({ isActive }) => {
-      if (!isActive) window.dispatchEvent(new Event('go2-suspend'));
+      window.dispatchEvent(new Event(isActive ? 'go2-resume' : 'go2-suspend'));
     });
   }
 }

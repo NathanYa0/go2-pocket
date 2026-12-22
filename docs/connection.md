@@ -22,10 +22,10 @@ Both are persisted independently in `localStorage` so you can, for example, log 
   <img src="../images/connect_g1.png" width="48%" />
 </p>
 
-Three modes:
+The connection picker opens with **Access Point (direct)** selected.
 
+- **Access Point (direct)** — join the robot’s own Wi-Fi hotspot. The app fills in `192.168.12.1`.
 - **Local Network (STA-L)** — robot and client on the same LAN. Fill in the IP, or click **Scan** to auto-discover.
-- **Access Point (AP)** — connect to the robot's own WiFi hotspot. IP is auto-filled (`192.168.12.1`).
 - **Remote** — through Unitree's TURN/relay infrastructure. Requires an Unitree cloud session (Account tab).
 
 The IP/SN inputs are namespaced per family in `localStorage` (`unitree_last_ip_<family>`, `unitree_last_sn_<family>`), so switching Go2 ↔ G1 doesn't trample your last-known IP.
@@ -46,7 +46,12 @@ If your account already has the device bound, the SN field auto-populates from t
 
 Starting with G1 firmware **1.5.1** (back-ported to Go2 firmware **1.1.15**), the LAN signaling reply (`con_notify`) returns `data2=3`, meaning the embedded RSA public key is wrapped under a **per-device AES-128-GCM key**. Older firmware (G1 < 1.5.1, Go2 < 1.1.15) returns `data2=2` (static GCM key, handled transparently).
 
-The key is per-device and stable across re-pairings. The UI gets it three ways, in order:
+On iPhone, [provision named dogs](ios.md#choose-a-dog-by-name) to choose a saved
+key on the Connect screen. For Local Network and Access Point connections, an
+explicit dog selection uses only that dog's Keychain entry. The name is a
+local label and is never sent as the robot's serial number.
+
+Without a named profile, the UI uses the following per-device key flow:
 
 1. **Cloud-primed cache** — when you log in to Account, `device/bind/list` is fetched and every `dev.key` is stored as `(sn → key)` in `localStorage` under `unitree_aes_keys_v1`. Subsequent connects pull from there silently. If `dev.key` is missing for a device, open Account → device tile → **Details** → "Refresh AES Key" and paste the 344-char extData blob from the BT page; the cloud derives the key and persists it on the binding.
 2. **Manual prompt** — if no cached key matches, a modal asks for the 32-hex AES key for that SN. The entry is cached for next time.

@@ -5,6 +5,8 @@ export const phoneName = android ? 'phone' : 'iPhone';
 export const wifiSettings = android ? 'Settings → Network & internet → Internet' : 'iPhone Settings → Wi-Fi';
 
 export const robotNetwork = registerPlugin<{
+  /** iOS only. Empty if Wi-Fi has no usable IPv4 address. */
+  wifiAddress(): Promise<{ ip: string; mask?: string }>;
   scan(options: { family: string; sn: string; timeout: number }): Promise<{ robots: { ip: string; sn: string }[] }>;
   prepare(): Promise<{ ip: string }>;
   release(): Promise<void>;

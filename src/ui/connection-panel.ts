@@ -1,13 +1,15 @@
 import type { ConnectionMode, ConnectionConfig } from '../types';
-import { MODE_LABELS, DEFAULT_AP_IP } from '../connection/modes';
+import { MODE_LABELS, DEFAULT_AP_IP, DEFAULT_CONNECTION_MODE } from '../connection/modes';
 import { scanForRobots, type ScanResult } from '../connection/network-scan';
 import { cloudApi, type RobotDevice } from '../api/unitree-cloud';
 import { phoneName, wifiSettings } from '../mobile/native-device';
+import { dogAddress, dogProfiles, findSavedDogIp, preferredDog } from '../mobile/dog-profiles';
+import { fullRobotSerial, validRobotIp } from '../connection/auto-discovery';
 
 export type ConnectHandler = (config: ConnectionConfig) => void;
 
 /**
- * Connection panel — Local / AP / Remote chooser.
+ * Connection panel — AP / Local / Remote chooser.
  * Login lives in the Account Manager; this panel only consumes the cached
  * cloudApi session. Remote mode is disabled when logged out (the option
  * label hints to log in via the Account Manager).
@@ -15,6 +17,7 @@ export type ConnectHandler = (config: ConnectionConfig) => void;
 export class ConnectionPanel {
   private container: HTMLElement;
   private modeSelect!: HTMLSelectElement;
+  private dogSelect!: HTMLSelectElement;
   private ipInput!: HTMLInputElement;
   private connectBtn!: HTMLButtonElement;
   private scanBtn!: HTMLButtonElement;
@@ -25,9 +28,11 @@ export class ConnectionPanel {
   private remoteHintEl!: HTMLElement;
   private networkHelp!: HTMLElement;
   private setupApBtn!: HTMLButtonElement;
+  private setupWifiBtn!: HTMLButtonElement;
   private localIp = '';
-  private previousMode: ConnectionMode = 'STA-L';
+  private previousMode: ConnectionMode = DEFAULT_CONNECTION_MODE;
   private scanGeneration = 0;
+  private scanController?: AbortController;
   private destroyed = false;
   private selectedSn = '';
   private devices: RobotDevice[] = [];
@@ -42,7 +47,7 @@ export class ConnectionPanel {
     onBack: () => void,
     onAccountManager: () => void,
     onSetupHotspot: () => void = () => {},
-    initialMode: ConnectionMode = 'STA-L',
+    initialMode: ConnectionMode = DEFAULT_CONNECTION_MODE,
   ) {
     this.container = document.createElement('div');
     this.container.className = 'connection-panel';
@@ -61,6 +66,7 @@ export class ConnectionPanel {
   }
 
   destroy(): void {
+    this.scanController?.abort();
     this.destroyed = true;
     this.scanGeneration++;
     this.authUnsub();
@@ -78,17 +84,21 @@ export class ConnectionPanel {
         </button>
       </div>
       <h2 class="conn-title">Connect to Go2</h2>
+      <div class="form-group" id="dog-group" hidden>
+        <label for="dog-select">Dog</label>
+        <select id="dog-select" aria-describedby="dog-hint"></select>
+        <div id="dog-hint" class="conn-remote-hint">Uses this dog’s saved key.</div>
+      </div>
       <div class="form-group">
         <label for="mode-select">Connection Mode</label>
         <select id="mode-select"></select>
         <div id="remote-hint" class="conn-remote-hint" style="display:none;"></div>
       </div>
       <div id="network-help" class="pocket-network-help"></div>
-      <button id="setup-ap-btn" class="btn-scan pocket-setup-ap" type="button" hidden>Set up Go2 hotspot</button>
       <div class="form-group" id="ip-group">
         <label for="ip-input">Robot IP Address</label>
         <div class="ip-row">
-          <input type="text" id="ip-input" placeholder="Automatic — leave blank to find your dog" inputmode="decimal" />
+          <input type="text" id="ip-input" placeholder="Auto-detect IP" inputmode="decimal" />
           <button id="scan-btn" class="btn-scan" title="Find Go2 on your network">Find Go2</button>
         </div>
         <div id="scan-results" class="scan-results" style="display:none;"></div>
@@ -97,11 +107,14 @@ export class ConnectionPanel {
         <label>Choose Robot</label>
         <select id="robot-select"><option value="">-- Select robot --</option></select>
       </div>
+      <button id="setup-wifi-btn" class="btn-connect pocket-setup-ap" type="button" hidden>Connect &amp; set up home Wi-Fi</button>
       <button id="connect-btn" class="btn-connect">Connect</button>
-      <div id="connection-status" class="status"></div>
+      <button id="setup-ap-btn" class="btn-scan pocket-setup-ap" type="button" hidden>Set up Go2 hotspot</button>
+      <div id="connection-status" class="status" role="status"></div>
     `;
 
     this.modeSelect = this.container.querySelector('#mode-select')!;
+    this.dogSelect = this.container.querySelector('#dog-select')!;
     this.ipInput = this.container.querySelector('#ip-input')!;
     this.connectBtn = this.container.querySelector('#connect-btn')!;
     this.scanBtn = this.container.querySelector('#scan-btn')!;
@@ -111,6 +124,8 @@ export class ConnectionPanel {
     this.remoteHintEl = this.container.querySelector('#remote-hint')!;
     this.networkHelp = this.container.querySelector('#network-help')!;
     this.setupApBtn = this.container.querySelector('#setup-ap-btn')!;
+    this.setupWifiBtn = this.container.querySelector('#setup-wifi-btn')!;
+    this.setupWifiBtn.addEventListener('click', () => this.handleConnect(true));
     this.setupApBtn.addEventListener('click', onSetupHotspot);
     const backBtn = this.container.querySelector('#conn-back-btn') as HTMLButtonElement;
     backBtn.addEventListener('click', () => this.onBack());
@@ -122,7 +137,53 @@ export class ConnectionPanel {
       this.modeSelect.appendChild(option);
     }
 
-    // Restore Go2's last local address and discovered identity.
+    if (cloudApi.connectFamily.toLowerCase() === 'go2' && dogProfiles.length) {
+      for (const dog of dogProfiles) this.dogSelect.add(new Option(dog.name, dog.id));
+      this.dogSelect.add(new Option('Account or manual key', ''));
+      const lastDog = preferredDog();
+      if (lastDog === null) {
+        const placeholder = new Option('Choose a dog', 'choose', true, true);
+        placeholder.disabled = true;
+        this.dogSelect.add(placeholder, 0);
+      } else {
+        this.dogSelect.value = lastDog;
+      }
+      this.dogSelect.addEventListener('change', () => {
+        this.resetScan();
+        this.restoreAddress();
+        this.updateVisibility();
+      });
+    }
+    this.restoreAddress();
+    this.ipInput.addEventListener('input', () => {
+      // A typed address has no verified serial until a new discovery.
+      if (this.dogSelect.value) this.discoveredSn = '';
+    });
+
+    this.modeSelect.addEventListener('change', () => this.updateVisibility());
+    this.connectBtn.addEventListener('click', () => this.handleConnect());
+
+    this.ipInput.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); this.handleConnect(); }
+    });
+    this.scanBtn.addEventListener('click', () => this.handleScan());
+    this.robotSelect.addEventListener('change', () => {
+      this.selectedSn = this.robotSelect.value;
+    });
+
+    this.modeSelect.value = initialMode;
+    this.refreshDevicesForRemote();
+    this.updateVisibility();
+  }
+
+  private restoreAddress(): void {
+    if (this.dogSelect.value) {
+      const { ip, sn } = dogAddress(this.dogSelect.value);
+      this.ipInput.value = this.localIp = ip;
+      this.discoveredSn = sn;
+      return;
+    }
+    this.ipInput.value = this.localIp = this.discoveredSn = '';
     try {
       this.ipInput.value = localStorage.getItem('unitree_last_ip_go2') || '';
       if (this.ipInput.value === DEFAULT_AP_IP) this.ipInput.value = '';
@@ -134,56 +195,45 @@ export class ConnectionPanel {
         this.localIp = this.ipInput.value;
       }
     } catch { /* ignore */ }
+  }
 
-    this.modeSelect.addEventListener('change', () => {
-      // Block selecting Remote while logged out — bounce back to STA-L.
-      if (this.modeSelect.value === 'STA-T' && !cloudApi.isLoggedIn) {
-        this.modeSelect.value = 'STA-L';
-      }
-      this.updateVisibility();
-    });
-    this.connectBtn.addEventListener('click', () => this.handleConnect());
-
-    // Enter key triggers connect
-    const handleEnter = (e: KeyboardEvent) => { if (e.key === 'Enter') { e.preventDefault(); this.handleConnect(); } };
-    this.container.addEventListener('keydown', handleEnter);
-    this.scanBtn.addEventListener('click', () => this.handleScan());
-    this.robotSelect.addEventListener('change', () => {
-      this.selectedSn = this.robotSelect.value;
-    });
-
-    this.modeSelect.value = initialMode;
-
-    // Pre-populate the robot picker if the user is already logged in
-    // (e.g. from auto-login at app start).
-    this.refreshDevicesForRemote();
-    this.updateVisibility();
+  private resetScan(): void {
+    this.scanController?.abort();
+    this.scanGeneration++;
+    this.scanBtn.disabled = false;
+    this.scanBtn.textContent = 'Find Go2';
+    this.renderScanResults([]);
+    this.setStatus('');
   }
 
   private updateVisibility(): void {
+    // A session can end with Remote still selected. Keep an explicit local
+    // choice if one was active, otherwise return to the default.
+    if (this.modeSelect.value === 'STA-T' && !cloudApi.isLoggedIn) {
+      this.modeSelect.value = this.previousMode === 'STA-T' ? DEFAULT_CONNECTION_MODE : this.previousMode;
+    }
     const mode = this.modeSelect.value as ConnectionMode;
     const isRemote = mode === 'STA-T';
     const ipGroup = this.container.querySelector('#ip-group') as HTMLElement;
     if (this.previousMode === 'STA-L') this.localIp = this.ipInput.value;
-    if (this.previousMode !== mode) {
-      this.scanGeneration++;
-      this.scanBtn.disabled = false;
-      this.scanBtn.textContent = 'Find Go2';
-      this.renderScanResults([]);
-      this.setStatus('');
-    }
+    if (this.previousMode !== mode) this.resetScan();
+    this.container.querySelector<HTMLElement>('#dog-group')!.hidden = isRemote || !this.dogSelect.options.length;
+    this.container.querySelector<HTMLElement>('#dog-hint')!.hidden = !this.dogSelect.value || this.dogSelect.value === 'choose';
     this.networkHelp.hidden = isRemote;
     this.setupApBtn.hidden = mode !== 'AP';
+    this.setupWifiBtn.hidden = mode !== 'AP' || !this.dogSelect.value || this.dogSelect.value === 'choose';
+    this.connectBtn.className = this.setupWifiBtn.hidden ? 'btn-connect' : 'btn-scan pocket-setup-ap';
+    if (!this.connectBtn.disabled) this.connectBtn.textContent = this.setupWifiBtn.hidden ? 'Connect' : 'Connect for driving only';
     this.scanBtn.hidden = mode === 'AP';
     let hotspotName = 'the Go2 hotspot';
     try { hotspotName = localStorage.getItem('go2_hotspot_ssid') || hotspotName; } catch { /* ignore */ }
     this.networkHelp.textContent = mode === 'AP'
-      ? `Join ${hotspotName} in ${wifiSettings}, then tap Connect.\nCan’t see the hotspot? Set it up below.`
+      ? this.setupWifiBtn.hidden
+        ? `Join ${hotspotName} in ${wifiSettings}, then tap Connect.\nCan’t see the hotspot? Set it up below.`
+        : `Keep Bluetooth on for setup. You can stay on home Wi-Fi or join your dog’s hotspot in ${wifiSettings}. Driving directly requires the hotspot.`
       : `Connect your ${phoneName} and Go2 to the same home Wi-Fi. If Find Go2 finds nothing, enter the robot IP address directly.`;
 
-    // Remote option label flips based on auth state. The <option> stays
-    // selectable so users can see the entry, but the change handler bounces
-    // the selection back to STA-L when they're logged out.
+    // Keep the login hint visible even when Remote is disabled.
     const remoteOpt = Array.from(this.modeSelect.options).find(o => o.value === 'STA-T');
     if (remoteOpt) {
       if (cloudApi.isLoggedIn) {
@@ -196,7 +246,7 @@ export class ConnectionPanel {
     }
 
     ipGroup.style.display = isRemote || mode === 'AP' ? 'none' : '';
-    this.robotPickerGroup.style.display = cloudApi.isLoggedIn && this.devices.length > 1 ? '' : 'none';
+    this.robotPickerGroup.style.display = (isRemote || !this.dogSelect.value) && cloudApi.isLoggedIn && this.devices.length > 1 ? '' : 'none';
 
     // Inline hint under the mode selector covers the remaining cases:
     // logged-in single-robot ("ready"), logged-in zero-robots ("bind one"),
@@ -260,14 +310,14 @@ export class ConnectionPanel {
       this.robotSelect.value = this.devices[0].sn;
       this.selectedSn = this.devices[0].sn;
       // Keep the identity next to the already-cached key when AP has no internet.
-      this.setSnInputAndPersist(this.selectedSn);
+      if (!this.dogSelect.value) this.setSnInputAndPersist(this.selectedSn);
     } else if (this.devices.some(d => d.sn === this.discoveredSn)) {
       this.robotSelect.value = this.discoveredSn;
       this.selectedSn = this.discoveredSn;
     }
   }
 
-  private handleConnect(): void {
+  private handleConnect(setupHomeWifi = false): void {
     if (this.connectBtn.disabled || this.scanBtn.disabled) return;
     const mode = this.modeSelect.value as ConnectionMode;
 
@@ -290,17 +340,25 @@ export class ConnectionPanel {
         password: '',
       });
     } else {
+      if (this.dogSelect.value === 'choose') {
+        this.setStatus('Choose a dog or select “Account or manual key”.', 'error');
+        this.dogSelect.focus();
+        return;
+      }
       const ip = this.ipInput.value.trim();
       // Keep the home IP when connecting to the fixed hotspot address.
       // Remember an address only after authenticated validation in App.
       // The discovered or cloud-bound serial selects Go2's cached device key.
       const typedSn = this.discoveredSn;
       const familyDevs = this.devices.filter((d) => d.series.toUpperCase() === cloudApi.connectFamily.toUpperCase());
-      const sn = this.robotSelect.value || typedSn || (familyDevs.length === 1 ? familyDevs[0].sn : '');
-      this.setSnInputAndPersist(sn);
+      const dogProfileId = this.dogSelect.value;
+      const sn = dogProfileId ? typedSn : this.robotSelect.value || typedSn || (familyDevs.length === 1 ? familyDevs[0].sn : '');
+      if (!dogProfileId) this.setSnInputAndPersist(sn);
       this.onConnect({
         mode,
         ip,
+        dogProfileId: dogProfileId || undefined,
+        ...(setupHomeWifi && mode === 'AP' && dogProfileId ? { setupHomeWifi: true } : {}),
         token: '',
         serialNumber: sn,
         email: '',
@@ -312,7 +370,14 @@ export class ConnectionPanel {
   /** Discover Go2 and retain its identity for authenticated local connections. */
   private async handleScan(): Promise<void> {
     if (this.modeSelect.value === 'AP') return;
+    if (this.dogSelect.value === 'choose') {
+      this.setStatus('Choose a dog first, then tap Find Go2.', 'info');
+      this.dogSelect.focus();
+      return;
+    }
     const generation = ++this.scanGeneration;
+    this.scanController?.abort();
+    const controller = this.scanController = new AbortController();
     this.scanBtn.disabled = true;
     this.scanBtn.textContent = '...';
     this.setStatus('Scanning network...', 'info');
@@ -320,27 +385,40 @@ export class ConnectionPanel {
 
     // Include known identities in addition to a network-wide discovery.
     const targetSns = new Set<string>();
-    for (const d of this.devices) {
-      if (d.sn) targetSns.add(d.sn);
+    if (!this.dogSelect.value) {
+      for (const d of this.devices) if (d.sn) targetSns.add(d.sn);
     }
-    const typedSn = this.discoveredSn;
-    if (typedSn) targetSns.add(typedSn);
+    const typedSn = this.dogSelect.value ? dogAddress(this.dogSelect.value).sn : this.discoveredSn;
+    if (fullRobotSerial(typedSn)) targetSns.add(typedSn);
 
     try {
       // Run scans in sequence; they share a single UDP reply port.
       const all: ScanResult[][] = [];
       for (const sn of [...targetSns, undefined]) {
         if (generation !== this.scanGeneration) return;
-        all.push(await scanForRobots(cloudApi.connectFamily, undefined, sn));
+        all.push(await scanForRobots(cloudApi.connectFamily, undefined, sn, !!this.dogSelect.value));
       }
       const seen = new Map<string, ScanResult>();
       if (generation !== this.scanGeneration) return;
       for (const batch of all) {
         for (const r of batch) {
-          if (r.sn && !seen.has(r.sn)) seen.set(r.sn, r);
+          if (!validRobotIp(r.ip) || !r.sn || seen.has(r.sn)) continue;
+          if (this.dogSelect.value && (!fullRobotSerial(r.sn) || (typedSn && r.sn !== typedSn))) continue;
+          seen.set(r.sn, r);
         }
       }
       const results = Array.from(seen.values());
+      const dog = dogProfiles.find(d => d.id === this.dogSelect.value);
+      if (!results.length && dog) {
+        this.setStatus(`Checking for ${dog.name} directly on this Wi-Fi…`);
+        const ip = await findSavedDogIp(dog.id, controller.signal);
+        if (generation !== this.scanGeneration) return;
+        if (ip) {
+          this.showResolvedRobot(ip, typedSn);
+          this.setStatus(`Verified ${dog.name} at ${ip}. Tap Connect.`, 'success');
+          return;
+        }
+      }
       if (results.length === 0) {
         this.setStatus('Search found no Go2. Check that both devices use the same Wi-Fi, or enter the robot IP address directly.', 'error');
         return;
@@ -388,7 +466,9 @@ export class ConnectionPanel {
       const row = document.createElement('button');
       row.type = 'button';
       row.className = 'scan-result-row';
-      row.innerHTML = `<span class="scan-result-ip">${r.ip}</span><span class="scan-result-sn">${r.sn || 'unknown'}</span>`;
+      row.innerHTML = '<span class="scan-result-ip"></span><span class="scan-result-sn"></span>';
+      row.children[0].textContent = r.ip;
+      row.children[1].textContent = r.sn || 'unknown';
       row.addEventListener('click', () => {
         this.ipInput.value = r.ip;
         this.setSnInputAndPersist(r.sn || '');
@@ -407,7 +487,7 @@ export class ConnectionPanel {
   /** Remember the Go2 selected from network discovery. */
   private setSnInputAndPersist(sn: string): void {
     this.discoveredSn = sn;
-    if (!sn) return;
+    if (!sn || this.dogSelect.value) return;
     try {
       localStorage.setItem(`unitree_last_sn_${cloudApi.connectFamily.toLowerCase()}`, sn);
     } catch { /* ignore */ }
@@ -418,13 +498,23 @@ export class ConnectionPanel {
     this.discoveredSn = sn;
   }
 
-  setConnecting(connecting: boolean): void {
+  selectDog(id: string): void {
+    if (!dogProfiles.some(dog => dog.id === id)) return;
+    this.dogSelect.value = id;
+    this.dogSelect.dispatchEvent(new Event('change'));
+  }
+
+  setConnecting(connecting: boolean, checkingHotspot = false): void {
     this.connectBtn.disabled = connecting;
     this.scanBtn.disabled = connecting;
     this.modeSelect.disabled = connecting;
     this.ipInput.disabled = connecting;
     this.robotSelect.disabled = connecting;
-    this.connectBtn.textContent = connecting ? 'Connecting...' : 'Connect';
+    this.dogSelect.disabled = connecting;
+    this.setupApBtn.disabled = connecting;
+    this.setupWifiBtn.disabled = connecting;
+    this.setupWifiBtn.textContent = connecting && checkingHotspot ? 'Checking hotspot…' : 'Connect & set up home Wi-Fi';
+    this.connectBtn.textContent = connecting && !checkingHotspot ? 'Connecting...' : this.setupWifiBtn.hidden ? 'Connect' : 'Connect for driving only';
   }
 
   connectNow(): void { this.handleConnect(); }

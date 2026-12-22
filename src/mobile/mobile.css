@@ -280,3 +280,42 @@ body[data-screen=mapping] .pocket-tabbar,body[data-screen=mapping] .pocket-previ
 
 /* Program files are a primary control in the top navigation bar. */
 .control-screen .pocket-program-shortcut {pointer-events:auto;min-height:44px;padding:8px 12px;border:1px solid var(--pocket-line);border-radius:14px;background:var(--pocket-surface);color:var(--pocket-ink);font:650 14px system-ui;white-space:nowrap}
+
+/* Move a named Go2 from its own hotspot onto home Wi-Fi. */
+.app-root.connection-screen {padding-top:calc(16px + env(safe-area-inset-top))!important}
+#setup-ap-btn {margin-top:12px;margin-bottom:0}
+#setup-wifi-btn {white-space:normal}
+.home-wifi {overflow-wrap:anywhere}
+.home-wifi .pocket-eyebrow {margin:6px 0 4px}
+.home-wifi .conn-title {margin:0}
+.home-wifi .wifi-steps {list-style:none;display:grid;grid-template-columns:repeat(4,1fr);gap:5px;padding:0;margin:14px 0 18px}
+.home-wifi .wifi-steps li {border-top:4px solid var(--pocket-line);padding-top:7px;text-align:center;font-size:12px;color:var(--pocket-muted)}
+.home-wifi .wifi-steps .done {border-color:#62b398}
+.home-wifi .wifi-steps [aria-current] {color:var(--pocket-ink);border-color:var(--pocket-accent);font-weight:700}
+.home-wifi h3 {font-size:21px;line-height:1.2;margin:0}
+.home-wifi p:not(.pocket-eyebrow) {color:var(--pocket-muted);margin:10px 0 14px;line-height:1.46;font-size:16px}
+.home-wifi [data-step] p[data-verified],.home-wifi form p:not(.pocket-eyebrow) {margin:4px 0}
+.home-wifi strong {color:var(--pocket-ink)}
+.home-wifi [role=status]:not(:empty) {background:var(--pocket-soft);border-radius:12px;padding:12px 14px;margin-top:16px}
+.home-wifi p.wifi-error[role=status]:not(:empty) {color:var(--pocket-danger);background:var(--pocket-danger-soft)}
+.home-wifi form label {display:block;font-size:16px;margin:10px 0 6px;color:var(--pocket-ink)}
+.home-wifi form .wifi-tools + label {margin-top:0}
+.home-wifi form :is(input:not([type=checkbox]),select) {display:block;width:100%;margin-top:5px}
+.home-wifi form .wifi-check {display:flex;align-items:center;gap:10px;min-height:44px;margin:0}
+.home-wifi .wifi-check input {height:22px;width:22px;accent-color:var(--pocket-accent)}
+.home-wifi :is(.btn-scan,.btn-connect) {width:100%;margin-top:10px;white-space:normal}
+.pocket-telemetry .pocket-wifi-address strong {font-size:clamp(14px,4vw,19px);letter-spacing:0;font-variant-numeric:tabular-nums}
+
+.wifi-tools {display:flex;flex-wrap:wrap;align-items:center;gap:0 12px;margin:12px 0 6px}
+.wifi-tools [data-wifi-note] {width:100%;font-size:15px;line-height:1.45;color:var(--pocket-muted)}
+.wifi-tools .wifi-warning {color:var(--pocket-danger);background:var(--pocket-danger-soft);border-radius:12px;padding:10px 12px}
+.wifi-tools button {padding:0;min-height:44px;border:0;background:transparent;color:var(--pocket-accent);font:inherit;font-size:15px;font-weight:600;text-align:left}
+.wifi-tools [data-wifi-forget] {color:var(--pocket-danger);margin-left:auto}
+.wifi-tools [data-wifi-list]::after {content:'';display:inline-block;width:6px;height:6px;border:solid currentColor;border-width:0 2px 2px 0;transform:translateY(-3px) rotate(45deg);margin-left:9px}
+.wifi-tools [data-wifi-list][aria-expanded=true]::after {transform:rotate(225deg)}
+[data-wifi-options] {padding:12px 14px 6px;margin:8px 0 14px;background:var(--pocket-soft);border-radius:14px;color:var(--pocket-muted);font-size:15px;line-height:1.4}
+[data-wifi-options] strong {display:block;font-size:14px;margin-bottom:4px;color:var(--pocket-ink)}
+[data-wifi-options] button {display:block;width:100%;padding:6px 0;text-align:start;font:inherit;font-weight:600;color:var(--pocket-accent);background:transparent;border:0;white-space:pre-wrap;overflow-wrap:anywhere}
+[data-wifi-options] > div:first-child:not(:empty) {max-height:218px;overflow-y:auto;margin-bottom:12px;overscroll-behavior:contain}
+[data-wifi-options] > div:first-child > div+div {margin-top:10px}
+[data-wifi-options] button[data-wifi-choice] {padding:8px 12px;margin:4px 0;background:var(--pocket-surface);color:var(--pocket-ink);border:1px solid var(--pocket-line)}

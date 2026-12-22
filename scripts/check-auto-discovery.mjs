@@ -18,5 +18,7 @@ const abort=new AbortController();let probeCount=0;
 await assert.rejects(discoverLocalRobot(setup({ip:'',signal:abort.signal,discover:async()=>{abort.abort();return[robot];},probe:async()=>{probeCount++;return'new';}})),{name:'AbortError'});assert.equal(probeCount,0,'cancelled discovery never opens a transport');
 let readyProbe=0;await discoverLocalRobot(setup({ip:'',probe:async()=>{if(++readyProbe===1)throw Error('starting');return'new';}}));assert.equal(readyProbe,2,'retry found service once during startup');
 const cache=new Map();const storage={getItem:k=>cache.get(k)||null,setItem:(k,v)=>cache.set(k,v)};
+assert.deepEqual(await discoverLocalRobot(setup({ip:'',discover:async()=>[],findVerified:async()=>robot.ip})),
+  {...robot,method:'new'},'a named dog can verify its local service without UDP');
 rememberRobotAddress(storage,robot.ip,sn);assert.equal(cache.get('unitree_last_sn_go2'),sn);assert.equal(JSON.parse(cache.get('unitree_robot_addresses_v1'))[sn],robot.ip);
 console.log('PASS: changed IP, valid cached IP, empty IP, full serial vs Bluetooth name, ambiguous robots, identity mismatch, bounded retry, cancellation and validated-address persistence. No robot used.');

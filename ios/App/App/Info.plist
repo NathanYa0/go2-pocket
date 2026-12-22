@@ -33,6 +33,10 @@
 	</dict>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Connect directly to your Go2 and Bluetooth remote, and set up Wi-Fi.</string>
+	<key>Go2WifiInfoEnabled</key>
+	<string>$(GO2_WIFI_INFO_ENABLED)</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Allow Go2 Pocket to read your Wi-Fi name during setup. The app never requests your coordinates.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Find and connect to Go2 on your Wi-Fi for camera, mapping, audio and control.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

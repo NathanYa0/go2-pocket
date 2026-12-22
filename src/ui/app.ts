@@ -10,11 +10,13 @@ import { openVoiceCommandPanel, recordTimedWords } from './components/voice-comm
 import { NotebookWalkRunner } from './notebook-walk';
 import { DRIVE_SPEED_KEY, driveSpeedPercent, loadDriveSpeed, scaleDriveInput } from './drive-speed';
 import { rememberRobotAddress } from '../connection/auto-discovery';
+import { dogProfiles, rememberDog } from '../mobile/dog-profiles';
 import { renderHome, renderTools } from '../mobile/home';
 import { preview } from '../mobile/platform';
-import { prepareRobotNetwork, releaseRobotNetwork, wifiSettings } from '../mobile/native-device';
+import { android, prepareRobotNetwork, releaseRobotNetwork, robotNetwork, wifiSettings } from '../mobile/native-device';
 import type { ConnectionMode, ConnectionCallbacks, ConnectionConfig, ConnectionState, DataChannelMessage } from '../types';
 import { ConnectionPanel } from './connection-panel';
+import { HomeWifiSetup } from './components/home-wifi-setup';
 import { explorationMotion } from './exploration-motion';
 import { Joystick } from './components/joystick';
 import { GamepadManager } from './components/gamepad-manager';
@@ -48,7 +50,7 @@ import { AccountStatusIcon } from './components/account-status-icon';
 import { btBackend } from '../api/bt-backend';
 import { cloudApi, isG1Family } from '../api/unitree-cloud';
 import { theme } from './theme';
-import { connectLocal } from '../connection/local-connector';
+import { connectLocal, verifySetupHotspot } from '../connection/local-connector';
 import { promptAesKey } from './components/aes-key-prompt';
 import { connectRemote, loginWithEmail } from '../connection/remote-connector';
 import { DataChannelHandler } from '../protocol/data-channel';
@@ -138,6 +140,12 @@ export class App {
   }
 
   mobileNavigate(target: string): void {
+    this.wifiSetup?.destroy();
+    this.wifiSetup = null;
+    if (target === 'home-wifi' && this.currentScreen === 'hub' && this.connectionConfig?.mode === 'AP' && this.webrtc) {
+      this.openHomeWifi(this.connectionConfig);
+      return;
+    }
     if (this.automaticMappingPage?.running) { this.automaticMappingPage.stop(); return; }
     if (target === 'auto-mapping') {
       this.automaticMappingPage?.destroy();this.automaticMappingPage = null;
@@ -185,6 +193,7 @@ export class App {
   // Connection state (persists across screens)
   private localConnectAbort: AbortController | null = null;
   private connectionPanel: ConnectionPanel | null = null;
+  private wifiSetup: HomeWifiSetup | null = null;
   private webrtc: WebRTCConnection | null = null;
   private dataHandler: DataChannelHandler | null = null;
   private videoStream: MediaStream | null = null;
@@ -443,7 +452,7 @@ export class App {
     renderHome(this.root, target => this.mobileNavigate(target), false, preview, 0);
   }
 
-  private showConnectionScreen(initialMode: ConnectionMode = 'STA-L'): void {
+  private showConnectionScreen(initialMode?: ConnectionMode, dogId?: string): void {
     this.currentScreen = 'connection';
     this.root.innerHTML = '';
     this.root.className = 'app-root connection-screen connection-family-go2';
@@ -457,8 +466,13 @@ export class App {
 
     this.connectionPanel = new ConnectionPanel(
       modal,
-      (config) => this.connect(config),
-      () => this.showLandingScreen(),
+      (config) => {
+        if (initialMode === 'STA-L' && dogId && config.mode === 'STA-L' && config.dogProfileId === dogId) {
+          config.setupHomeWifi = true;
+        }
+        void this.connect(config);
+      },
+      () => this.mobileNavigate('home'),
       () => {
         this.accountFromLanding = true;
         this.showAccountScreen();
@@ -471,6 +485,29 @@ export class App {
       },
       initialMode,
     );
+    if (dogId) this.connectionPanel.selectDog(dogId);
+  }
+
+  private openHomeWifi(config: ConnectionConfig, hotspotVerified = true): void {
+    const dog = dogProfiles.find(profile => profile.id === config.dogProfileId);
+    if (!dog || config.mode !== 'AP' || preview) return;
+    // Release AP WebRTC before Go2 drops its hotspot. Its disconnect callback
+    // must not erase the form or restart Drive during the handoff.
+    this.disconnect();
+    this.currentScreen = 'connection';
+    this.connectionTab = 'home';
+    this.root.replaceChildren();
+    this.root.className = 'app-root connection-screen';
+    this.wifiSetup = new HomeWifiSetup(this.root, dog, (mode, robot) => {
+      this.wifiSetup?.destroy();
+      this.wifiSetup = null;
+      this.showConnectionScreen(mode, dog.id);
+      if (robot) {
+        this.connectionPanel?.showResolvedRobot(robot.ip, robot.sn);
+        if (robot.ip) this.connectionPanel?.connectNow();
+        else this.connectionPanel?.setStatus('Enter the Go2 address from your router or tap Find Go2.');
+      }
+    }, hotspotVerified);
   }
 
   private showHubScreen(): void {
@@ -481,7 +518,9 @@ export class App {
     this.accountStatusIcon?.setVisible(true);
     this.errorsBadgeFloating?.setVisible(true);
 
-    renderHome(this.root, target => this.mobileNavigate(target), !!this.webrtc, preview, this.robotState.batteryPercent);
+    const config = this.connectionConfig;
+    renderHome(this.root, target => this.mobileNavigate(target), !!this.webrtc, preview, this.robotState.batteryPercent,
+      config?.mode === 'STA-L' ? config.ip : '', config?.mode === 'AP' && !!config.dogProfileId);
   }
 
   private showControlUi(): void {
@@ -2973,7 +3012,10 @@ export class App {
   // ── Connection ──
 
   private onConnectionValidated(config: ConnectionConfig): void {
-    if (config.mode === 'STA-L') rememberRobotAddress(localStorage, config.ip, config.serialNumber || '');
+    if (config.mode !== 'STA-T' && dogProfiles.length) {
+      rememberDog(config.dogProfileId || '', config.mode === 'STA-L' ? { ip: config.ip, sn: config.serialNumber } : undefined);
+    }
+    if (config.mode === 'STA-L' && !config.dogProfileId) rememberRobotAddress(localStorage, config.ip, config.serialNumber || '');
     this.connectionPanel?.setStatus('Connected', 'success');
     if (this.validationTimer) clearTimeout(this.validationTimer);
     this.validationTimer = setTimeout(() => {
@@ -2981,7 +3023,8 @@ export class App {
       if (!this.webrtc || this.connectionConfig !== config) return;
       this.enableVideoAndSubscribe();
       if (this.currentScreen === 'connection') {
-        this.mobileNavigate(this.connectionTab === 'mapping' ? 'mapping' : 'control');
+        const showAddress = config.setupHomeWifi && config.mode === 'STA-L';
+        this.mobileNavigate(showAddress ? 'home' : this.connectionTab === 'mapping' ? 'mapping' : 'control');
       }
     }, 150);
   }
@@ -2995,7 +3038,7 @@ export class App {
     this.localConnectAbort?.abort();
     const attempt = new AbortController(); this.localConnectAbort = attempt;
     this.connectionConfig = config;
-    this.connectionPanel?.setConnecting(true);
+    this.connectionPanel?.setConnecting(true, config.mode === 'AP' && config.setupHomeWifi);
     this.connectionPanel?.setStatus('Connecting...', 'info');
 
     const pendingMessages: DataChannelMessage[] = [];
@@ -3034,6 +3077,17 @@ export class App {
 
     try {
       let established: WebRTCConnection;
+      if (config.mode === 'AP' && config.setupHomeWifi && config.dogProfileId && !preview) {
+        // Named profiles are iPhone-only. Never probe the hotspot address on
+        // an unrelated network. Bluetooth independently checks the saved dog.
+        onStep('Checking the Go2 hotspot…');
+        const wifi = await robotNetwork.wifiAddress().catch(() => ({ ip: '' }));
+        if (attempt.signal.aborted) return;
+        const verified = wifi.ip.startsWith('192.168.12.') && wifi.ip !== config.ip &&
+          await verifySetupHotspot(config.ip, config.dogProfileId, attempt.signal);
+        if (!attempt.signal.aborted) this.openHomeWifi(config, verified);
+        return;
+      }
       if (config.mode === 'STA-T') {
         await releaseRobotNetwork();
         // Remote: kick off WebRTC immediately — same UX as Local/AP. The
@@ -3046,6 +3100,7 @@ export class App {
         await prepareRobotNetwork();
         established = await connectLocal(config.ip, config.mode, callbacks, onStep, {
           sn: config.serialNumber,
+          dogProfileId: config.dogProfileId,
           signal: attempt.signal,
           onResolved: robot => {
             config.ip = robot.ip; config.serialNumber = robot.sn;
@@ -3065,9 +3120,14 @@ export class App {
     } catch (err) {
       if (attempt.signal.aborted) return;
       const raw = err instanceof Error ? err.message : 'Connection failed';
-      const message = config.mode === 'AP' && /not responding|fetch|timeout|network/i.test(raw)
-        ? `Cannot reach Go2. Join its hotspot in ${wifiSettings}, then try Connect again.`
-        : friendlyConnectError(raw);
+      let message = friendlyConnectError(raw);
+      if (config.mode === 'AP' && /not responding|fetch|timeout|network/i.test(raw)) {
+        const phone = android ? null : await robotNetwork.wifiAddress().catch(() => null);
+        if (attempt.signal.aborted) return;
+        message = phone?.ip.startsWith('192.168.12.')
+          ? `Go2 didn't respond at ${config.ip}. Check Local Network for Go2 Pocket in Settings → Privacy & Security and close any other Go2 controller.`
+          : `Join the Go2 hotspot in ${wifiSettings} and stay connected even if it says “No Internet”. Then try again.`;
+      }
       this.connectionPanel?.setStatus(message, 'error');
       this.connectionPanel?.setConnecting(false);
       this.webrtc?.close();
@@ -3349,6 +3409,10 @@ export class App {
   }
 
   private disconnect(): void {
+    this.wifiSetup?.destroy();
+    this.wifiSetup = null;
+    this.connectionPanel?.destroy();
+    this.connectionPanel = null;
     this.standingTelemetry = null;
     this.personSittingAt = -Infinity;
     this.latestLidarData = null;this.latestLidarAt = -Infinity;

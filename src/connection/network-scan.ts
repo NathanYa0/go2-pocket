@@ -24,6 +24,7 @@ export async function scanForRobots(
   family: RobotFamily,
   onProgress?: (msg: string) => void,
   sn?: string,
+  reportErrors = false,
 ): Promise<ScanResult[]> {
   onProgress?.(sn
     ? `Starting UDP multicast scan for ${family} (SN ${sn})...`
@@ -51,6 +52,7 @@ export async function scanForRobots(
     return [];
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'unknown';
+    if (reportErrors) throw new Error(msg === 'unknown' ? 'Wi-Fi discovery failed. Check Local Network access.' : msg);
     if (msg.includes('Failed to fetch') || msg.includes('NetworkError')) {
       onProgress?.('Scanner service not running. Start with: node server/scanner.mjs');
     } else {

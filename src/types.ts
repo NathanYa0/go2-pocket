@@ -5,6 +5,8 @@ export interface ConnectionConfig {
   ip: string;
   token: string;
   serialNumber: string;
+  dogProfileId?: string;
+  setupHomeWifi?: boolean;
   email: string;
   password: string;
 }

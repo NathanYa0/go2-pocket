@@ -49,6 +49,51 @@ npm run dev
 The optional `server/` helpers are for desktop/browser development. Native
 iPhone and Android builds use their own networking and Bluetooth integrations.
 
+## Get the Go2 AES-128 key
+
+Each Go2 on firmware 1.1.15 or later has its own device key
+(`aes_128_key`). Use the Unitree account that owns the robot.
+
+1. Visit [Unitree](https://www.unitree.com/) and select **China** as the
+   region for this setup. [Create an account or sign in](https://www.unitree.com/cn/login/).
+2. Set **both an email address and a password** on that account. If you
+   registered with a phone number or SMS code, add the email and set a
+   password before continuing. The command below requires both.
+3. Sign in to the [official Unitree Go app](https://www.unitree.com/cn/app/go2/)
+   with the same account and region. Bind your Go2 if needed and check that
+   it appears in your device list. Note its serial number (SN).
+
+On a Mac with internet access, use the
+[`unitree_webrtc_connect` key tool](https://github.com/legion1581/unitree_webrtc_connect#fetch-via-the-bundled-cli).
+Install the prerequisites once, then replace `you@example.com` with your
+Unitree email. Enter your password at the prompt to keep it out of shell history.
+
+```sh
+brew install uv portaudio
+uvx --python 3.11 --from unitree_webrtc_connect unitree-fetch-aes-key \
+  --region cn --device-type Go2 --email you@example.com
+```
+
+Find your dog’s **SN** in the output and copy the **32 hexadecimal digits**
+in its AES-128 key column. To show only one dog, append
+`--sn YOUR_GO2_SERIAL` to the command. If your dog is missing, check that
+the account, region and device binding match the official app.
+
+For the iPhone dog picker, add the following entries to the project’s
+private `.env`. Replace the example name and key placeholder. Use
+`DOG2_NAME` and `DOG2_AES_KEY` for a second dog.
+
+```dotenv
+DOG1_NAME="Maple"
+DOG1_AES_KEY=<paste the 32 hex digits here>
+```
+
+Follow [Choose a dog by name](docs/ios.md#choose-a-dog-by-name) to import
+the profiles into each iPhone’s Keychain. For Mac mapping, set
+`UNITREE_AES_KEY` to the selected dog’s key and `IP_ADDRESS` to its IP
+in the same `.env`. Keep the key and terminal output private. Never commit
+`.env` or put your Unitree password in it.
+
 ## Automatic room mapping on Mac
 
 The mapping engine source now lives in `vendor/dimos`, with its app integration in
@@ -95,8 +140,9 @@ See [Android setup, permissions and foldable behavior](docs/android.md).
 
 ## Connect to a robot
 
-1. Sign into your Unitree account and load the robot/device key while online.
-   Use the matching account region (China for a mainland-China account).
+1. Select your saved dog or sign in to your Unitree account while online
+   to load the [device key](#get-the-go2-aes-128-key). Use the matching
+   account region (China for a mainland-China account).
 2. For Local Network, put the phone and Go2 on the same Wi-Fi. For AP, manually
    join the robot's hotspot in the phone's Wi-Fi settings first.
 3. Open Drive, choose the connection mode and connect. AP uses `192.168.12.1`.

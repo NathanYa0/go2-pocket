@@ -19,6 +19,9 @@
 		A02100000000000000000002 /* RobotDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A02100000000000000000001 /* RobotDiscovery.swift */; };
 		A02100000000000000000004 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A02100000000000000000003 /* PrivacyInfo.xcprivacy */; };
 		A02100000000000000000006 /* RobotSpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = A02100000000000000000005 /* RobotSpeech.swift */; };
+		A02100000000000000000008 /* DogProfiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = A02100000000000000000007 /* DogProfiles.swift */; };
+		A0210000000000000000000A /* HomeWifi.swift in Sources */ = {isa = PBXBuildFile; fileRef = A02100000000000000000009 /* HomeWifi.swift */; };
+		A0210000000000000000000C /* WifiCode.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0210000000000000000000B /* WifiCode.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -36,6 +39,9 @@
 		A02100000000000000000001 /* RobotDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RobotDiscovery.swift; sourceTree = "<group>"; };
 		A02100000000000000000003 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		A02100000000000000000005 /* RobotSpeech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RobotSpeech.swift; sourceTree = "<group>"; };
+		A02100000000000000000007 /* DogProfiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DogProfiles.swift; sourceTree = "<group>"; };
+		A02100000000000000000009 /* HomeWifi.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeWifi.swift; sourceTree = "<group>"; };
+		A0210000000000000000000B /* WifiCode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WifiCode.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -73,6 +79,9 @@
 				9582B6822FE993A50072D4E8 /* SceneDelegate.swift */,
 				A02100000000000000000001 /* RobotDiscovery.swift */,
 				A02100000000000000000005 /* RobotSpeech.swift */,
+				A02100000000000000000007 /* DogProfiles.swift */,
+				A02100000000000000000009 /* HomeWifi.swift */,
+				A0210000000000000000000B /* WifiCode.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
@@ -172,6 +181,9 @@
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 				A02100000000000000000002 /* RobotDiscovery.swift in Sources */,
 				A02100000000000000000006 /* RobotSpeech.swift in Sources */,
+				A02100000000000000000008 /* DogProfiles.swift in Sources */,
+				A0210000000000000000000A /* HomeWifi.swift in Sources */,
+				A0210000000000000000000C /* WifiCode.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
