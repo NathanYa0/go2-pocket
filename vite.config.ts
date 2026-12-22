@@ -3,13 +3,14 @@ import { notebookPlugin } from './scripts/notebook-broker.mjs';
 import { mappingPlugin } from './src/mapping-plugin';
 import { robotProxyPlugin } from './src/proxy-plugin';
 import { desktopDogsPlugin } from './server/desktop-dogs';
+import { diagnosticsPlugin } from './server/diagnostics';
 
 export default defineConfig({
   root: '.',
   build: {
     outDir: 'dist',
   },
-  plugins: [desktopDogsPlugin(), robotProxyPlugin(), mappingPlugin(), notebookPlugin()],
+  plugins: [diagnosticsPlugin(), desktopDogsPlugin(), robotProxyPlugin(), mappingPlugin(), notebookPlugin()],
   server: {
     fs: { deny: ['**/.env', '**/.env.*', '**/*.{crt,pem}', '**/.git/**', '**/output/**', '**/vendor/**', '**/integrations/**'] },
     // Single unified WebSocket upgrade proxy for the BLE backend

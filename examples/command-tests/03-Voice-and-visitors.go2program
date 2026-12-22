@@ -1,0 +1,51 @@
+{
+  "format": "go2-pocket-program",
+  "version": 1,
+  "name": "03-Voice-and-visitors",
+  "steps": [
+    {
+      "action": "stand"
+    },
+    {
+      "action": "words",
+      "seconds": 3
+    },
+    {
+      "action": "if_words",
+      "contains": "sit",
+      "compact": false,
+      "then": [
+        {
+          "action": "sit"
+        },
+        {
+          "action": "wait",
+          "seconds": 3
+        }
+      ],
+      "otherwise": []
+    },
+    {
+      "action": "stand"
+    },
+    {
+      "action": "person_visible"
+    },
+    {
+      "action": "stand"
+    },
+    {
+      "action": "person",
+      "seconds": 20,
+      "then": [
+        {
+          "action": "shake"
+        },
+        {
+          "action": "wait",
+          "seconds": 4
+        }
+      ]
+    }
+  ]
+}

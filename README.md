@@ -93,6 +93,7 @@ private `.env`. Replace the example name and key placeholder. Use
 ```dotenv
 DOG1_NAME="Maple"
 DOG1_AES_KEY=<paste the 32 hex digits here>
+DOG1_DEVICE="Go2_12345"
 ```
 
 On the Mac, `npm run dev` reads the profiles from `.env` when you open
@@ -103,6 +104,20 @@ profiles into Keychain. For Mac mapping, set
 `UNITREE_AES_KEY` to the selected dog’s key and `IP_ADDRESS` to its IP
 in the same `.env`. Keep the key and terminal output private. Never commit
 `.env` or put your Unitree password in it.
+
+For desktop Bluetooth fallback, run `scripts/open-go2.sh` from iTerm. It
+starts the local Bluetooth service and opens the live dog selector on port
+5188. Local Network **Connect** first tries the saved address and Wi-Fi
+discovery. If the selected dog cannot be found, Bluetooth setup opens.
+The `DOG1_DEVICE` Bluetooth name must match your dog; names alone do not
+authenticate it. Setup verifies the saved dog before offering Wi-Fi changes.
+Choose **Already on Wi-Fi? Find my dog** to retry without changing settings,
+or enter the Wi-Fi details and submit **Switch Go2 to home Wi-Fi**. It then
+finds the dog and connects. The current Bluetooth bridge does not expose the
+dog's saved SSID/password for display; this flow does not claim to read them.
+AP mode remains a direct connection after you join the dog's hotspot yourself.
+If dependencies are missing, run `npm run ble:setup` once while online.
+Keep iTerm open. No motion commands are sent by setup.
 
 ## Automatic room mapping on Mac
 

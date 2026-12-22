@@ -1,0 +1,25 @@
+{
+  "format": "go2-pocket-program",
+  "version": 1,
+  "name": "06-Timed-walk-and-cancel",
+  "steps": [
+    {
+      "action": "walk_forward",
+      "seconds": 0.4
+    },
+    {
+      "action": "wait",
+      "seconds": 2
+    },
+    {
+      "action": "walk_backward",
+      "seconds": 0.4
+    },
+    {
+      "action": "stop"
+    },
+    {
+      "action": "shake"
+    }
+  ]
+}

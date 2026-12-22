@@ -1,0 +1,11 @@
+{
+  "format": "go2-pocket-program",
+  "version": 1,
+  "name": "REJECT-fractional-recording",
+  "steps": [
+    {
+      "action": "words",
+      "seconds": 2.5
+    }
+  ]
+}

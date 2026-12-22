@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process';
+import { diagnostic } from './diagnostics';
+import { desktopBluetooth } from './desktop-bluetooth';
 import { createHash, createPublicKey } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
@@ -141,6 +143,7 @@ export function desktopDogsPlugin(): Plugin {
     apply: 'serve',
     configureServer(server) {
       let finding = false;
+      const bluetooth = desktopBluetooth();
       server.middlewares.use('/go2-dogs', async (req, res) => {
         res.setHeader('Cache-Control', 'no-store');
         res.setHeader('Content-Type', 'application/json');
@@ -149,7 +152,7 @@ export function desktopDogsPlugin(): Plugin {
           res.end(JSON.stringify(body));
         };
         if (req.method !== 'POST' || !sameOrigin(req)) return send(403);
-        if (req.url !== '/list' && req.url !== '/greeting' && req.url !== '/find') return send(404);
+        if (!['/list', '/greeting', '/find', '/bt-scan', '/bt-identify', '/bt-join', '/bt-release'].includes(req.url ?? '')) return send(404);
         let input;
         try {
           let raw = '';
@@ -160,12 +163,20 @@ export function desktopDogsPlugin(): Plugin {
           input = JSON.parse(raw);
         } catch { return send(400); }
 
-        const dogs = await configuredDogs(server.config.root).catch(() => []);
+        const dogs = await configuredDogs(server.config.root).catch(() => {
+          diagnostic('dog_configuration_error', { reason: 'missing_or_invalid_configuration' });
+          return [];
+        });
+        if (req.url === '/list') diagnostic('dog_profiles_loaded', { count: dogs.length });
         if (req.url === '/list') return send(200, { dogs: dogs.map(({ id, name, device }) => ({ id, name, device })) });
         const dog = dogs.find(d => d.id === input?.id);
         if (!dog) return send(404);
         const controller = new AbortController();
         res.once('close', () => controller.abort());
+        if (req.url?.startsWith('/bt-')) {
+          const result = await bluetooth(req.url, input, dog, () => controller.signal.aborted);
+          return send(result.status, result.body);
+        }
         if (req.url === '/find') {
           if (finding) return send(429);
           finding = true;
@@ -173,8 +184,12 @@ export function desktopDogsPlugin(): Plugin {
             const wifi = await macWifi(controller.signal);
             const ip = await findWifiDog(wifi, controller.signal, async (ip, signal) =>
               (await verifyDog(ip, dog.key, signal)).status === 200);
+            diagnostic('discovery_result', { found: !!ip, cancelled: controller.signal.aborted });
             return send(200, { ip });
-          } catch { return send(200, { ip: '' }); }
+          } catch {
+            diagnostic('discovery_failed', { cancelled: controller.signal.aborted });
+            return send(200, { ip: '' });
+          }
           finally { finding = false; }
         }
         if (!localRobot(input.ip)) return send(400);

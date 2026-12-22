@@ -1,0 +1,32 @@
+{
+  "format": "go2-pocket-program",
+  "version": 1,
+  "name": "04-Record-and-play",
+  "steps": [
+    {
+      "action": "listen",
+      "seconds": 3
+    },
+    {
+      "action": "say_again"
+    },
+    {
+      "action": "wait",
+      "seconds": 4
+    },
+    {
+      "action": "hush"
+    },
+    {
+      "action": "say",
+      "clip": "dog_song.mp3"
+    },
+    {
+      "action": "wait",
+      "seconds": 2
+    },
+    {
+      "action": "hush"
+    }
+  ]
+}

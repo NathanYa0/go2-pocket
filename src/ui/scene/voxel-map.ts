@@ -84,10 +84,37 @@ export class VoxelMap {
     }, 150);
   }
 
+  private decodedAt = -Infinity;
+  programCloud(pose?: {x:number; y:number; z:number; yaw:number}) {
+    if (!this.mesh || performance.now()-this.decodedAt>1000) return null;
+    const pos=this.mesh.geometry.getAttribute('position');
+    const stride=Math.max(4,4*Math.ceil(pos.count/80000));
+    const points=new Float32Array(2*Math.ceil(pos.count/stride));
+    let distance=Infinity, bearing=0;
+    const {position:origin,scale}=this.mesh;
+    for(let i=0,j=0;i<pos.count;i+=stride) {
+      if (pose) {
+        const z=origin.z+pos.getZ(i)*scale.z-pose.z;
+        const x=origin.x+pos.getX(i)*scale.x-pose.x, y=origin.y+pos.getY(i)*scale.y-pose.y;
+        const r=Math.hypot(x,y);
+        if (Math.abs(z)<.12 && r>.25 && r<distance) {
+          distance=r;
+          const angle=Math.atan2(y,x)-pose.yaw;
+          bearing=Math.atan2(Math.sin(angle),Math.cos(angle));
+        }
+      }
+      points[j++]=pos.getX(i)*400/256;
+      points[j++]=400-pos.getY(i)*400/256;
+    }
+    return {at:this.decodedAt,points,nearest:Number.isFinite(distance)?{distance,bearing}:null};
+  }
+
   private applyGeometry(result: VoxelWorkerResult): void {
     const { geometryData, resolution, origin } = result;
 
+    this.decodedAt = -Infinity;
     if (geometryData.face_count === 0) return;
+    this.decodedAt = performance.now();
 
     // Ensure typed arrays after worker postMessage
     const positions = geometryData.positions instanceof Uint8Array

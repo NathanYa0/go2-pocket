@@ -1,7 +1,8 @@
 import { fullRobotSerial, type FoundRobot } from '../../connection/auto-discovery';
 import { findDogOnWifi } from '../../connection/wifi-handoff';
-import { dogAddress, dogForDevice, findDogService, type DogProfile } from '../../mobile/dog-profiles';
-import { nativeBle } from '../../mobile/native-ble';
+import { dogAddress, dogForDevice, findDogService, findSavedDogIp, type DogProfile } from '../../mobile/dog-profiles';
+import { setupBluetooth } from '../../mobile/setup-bluetooth';
+import { native } from '../../mobile/platform';
 import { HomeWifiFields } from '../../mobile/home-wifi-fields';
 import { wifiRegionControl } from './wifi-regions';
 
@@ -17,8 +18,10 @@ export class HomeWifiSetup {
   private waiting = false;
   private active = !document.hidden;
   private wifiFields?: HomeWifiFields;
+  private bluetooth: ReturnType<typeof setupBluetooth>;
 
-  constructor(parent: HTMLElement, private dog: DogProfile, private exit: Exit, hotspotVerified = false) {
+  constructor(parent: HTMLElement, private dog: DogProfile, private exit: Exit, hotspotVerified = false, returnMode: 'AP' | 'STA-L' = 'AP') {
+    this.bluetooth = setupBluetooth(dog.id);
     this.view.className = 'connection-modal connection-panel home-wifi';
     this.view.innerHTML = `
       <button class="conn-back-link" type="button" data-cancel>‹ Back to Connect</button>
@@ -51,7 +54,7 @@ export class HomeWifiSetup {
         <h3>Join the same Wi-Fi</h3>
         <p data-save-error hidden>Couldn’t remember Wi-Fi on this iPhone. You can still connect.</p>
         <p data-ready></p>
-        <p>Keep this iPhone on <strong data-ssid></strong> or join it in <b>Settings → Wi-Fi</b>. Allow Local Network access for Go2 Pocket.</p>
+        <p>Keep this ${native ? 'phone' : 'computer'} on <strong data-ssid></strong> or join it in <b>Wi-Fi settings</b>.</p>
         <div data-result></div>
         <button class="btn-connect" data-retry>Find and connect now</button>
         <button class="btn-scan" data-manual>Enter IP manually</button>
@@ -61,7 +64,7 @@ export class HomeWifiSetup {
     parent.append(this.view);
     this.el('h2').textContent = dog.name;
     this.el('.wifi-check').after(wifiRegionControl().wrap);
-    this.el('[data-cancel]').onclick = () => exit(this.waiting ? 'STA-L' : 'AP');
+    this.el('[data-cancel]').onclick = () => exit(this.waiting ? 'STA-L' : returnMode);
     this.el('[data-scan]').onclick = this.el('[data-recheck]').onclick = () => void this.scan();
     this.el('[name=reveal]').onchange = () => {
       this.input('password').type = this.input('reveal').checked ? 'text' : 'password';
@@ -116,10 +119,10 @@ export class HomeWifiSetup {
     this.el('[data-devices]').replaceChildren();
     this.el('[data-scan]').hidden = true;
     this.status(`Looking for ${this.dog.name} over Bluetooth…`);
-    this.release();
+    await this.release();
     this.sn = '';
     try {
-      const dogs = await nativeBle.scanDogs(signal);
+      const dogs = await this.bluetooth.scanDogs(signal);
       if (signal.aborted) return;
       const nearby = dogs.map(item => ({ ...item, profile: dogForDevice(item.name) }));
       const matches = nearby.filter(item => this.dog.device
@@ -140,9 +143,10 @@ export class HomeWifiSetup {
           this.el('[data-devices]').append(button);
         }
       }
-    } catch {
+    } catch (error) {
       if (signal.aborted) return;
-      this.status('Could not scan. Allow Bluetooth for Go2 Pocket in iPhone Settings and try again.', true);
+      this.status(native ? 'Could not scan. Allow Bluetooth for Go2 Pocket in phone Settings and try again.'
+        : error instanceof Error ? error.message : 'Could not scan. Start scripts/open-go2.sh in iTerm and allow Bluetooth.', true);
     }
     this.el('[data-scan]').hidden = false;
   }
@@ -154,7 +158,7 @@ export class HomeWifiSetup {
     this.el('[data-devices]').replaceChildren();
     this.status(`Verifying ${this.dog.name} over Bluetooth…`);
     try {
-      const sn = await nativeBle.identifyDog(address, this.dog.id, signal);
+      const sn = await this.bluetooth.identifyDog(address, this.dog.id, signal);
       if (signal.aborted) return;
       const saved = dogAddress(this.dog.id).sn;
       if (!fullRobotSerial(sn) || (saved && sn !== saved)) throw new Error('The serial number does not match this dog. Select the correct Go2.');
@@ -194,10 +198,11 @@ export class HomeWifiSetup {
     this.status('Waiting for Go2 to join Wi-Fi. This can take up to a minute…');
     const { signal } = this.life;
     try {
-      await nativeBle.joinDogWifi({ address: this.address, dogProfileId: this.dog.id, sn: this.sn,
+      await this.bluetooth.joinDogWifi({ address: this.address, dogProfileId: this.dog.id, sn: this.sn,
         ssid, password, country: this.el<HTMLSelectElement>('[name=country]').value }, signal);
       if (signal.aborted) return;
       this.el('[data-save-error]').hidden = (await this.wifiFields?.confirmed(ssid, password)) !== false;
+      this.el('[data-ssid]').textContent = ssid;
       if (!signal.aborted) this.waitForWifi(true);
     } catch (err) {
       if (signal.aborted) return;
@@ -242,24 +247,27 @@ export class HomeWifiSetup {
     this.el('[data-settings]').hidden = true;
     this.status('Checking Wi-Fi…');
     try {
-      const robot = await findDogOnWifi(this.sn, task.signal, message => {
+      const robot = native ? await findDogOnWifi(this.sn, task.signal, message => {
         if (!task.signal.aborted) this.status(message);
-      }, { manual, findService: (phoneIp, signal) => findDogService(this.dog.id, phoneIp, signal) });
+      }, { manual, findService: (phoneIp, signal) => findDogService(this.dog.id, phoneIp, signal) })
+        : { ip: await findSavedDogIp(this.dog.id, task.signal), sn: this.sn };
+      if (!robot.ip) throw new Error('Dog not found yet. Keep this computer on the chosen Wi-Fi and press Find and connect now.');
       if (task.signal.aborted || document.hidden || !this.active) return;
       this.exit('STA-L', robot);
     } catch (err) {
       if (task.signal.aborted) return;
       this.status(err instanceof Error ? err.message : 'Could not find Go2. Try again.', true);
       this.el('[data-ready]').textContent = `You can retry finding ${this.dog.name} without sending the Wi-Fi settings again.`;
-      this.el('[data-settings]').hidden = false;
+      this.el('[data-settings]').hidden = !native;
       retry.disabled = false;
       this.search = undefined;
     }
   }
 
-  private release(): void {
-    if (this.address) void nativeBle.releaseDog(this.address).catch(() => {});
+  private async release(): Promise<void> {
+    const address = this.address;
     this.address = '';
+    if (address) await this.bluetooth.releaseDog(address).catch(() => {});
   }
 
   destroy(): void {

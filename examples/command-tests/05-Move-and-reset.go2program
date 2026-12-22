@@ -1,0 +1,31 @@
+{
+  "format": "go2-pocket-program",
+  "version": 1,
+  "name": "05-Move-and-reset",
+  "steps": [
+    {
+      "action": "move",
+      "vx": 0.3,
+      "vy": 0,
+      "wz": 0,
+      "seconds": 0.6
+    },
+    {
+      "action": "move",
+      "vx": 0,
+      "vy": 0,
+      "wz": 0.5,
+      "seconds": 0.6
+    },
+    {
+      "action": "move",
+      "vx": 0,
+      "vy": 0.25,
+      "wz": 0,
+      "seconds": 0.6
+    },
+    {
+      "action": "reset"
+    }
+  ]
+}

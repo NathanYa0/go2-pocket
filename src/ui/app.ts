@@ -1,3 +1,5 @@
+import { localLidarPose } from './components/mapping-live-view';
+import { programDevice, type SportSample } from './program-device';
 import { matchTimedVoiceCommand } from './timed-voice-commands';
 import { openNotebookPanel } from './components/notebook-panel';
 import { openProgramPanel } from './components/program-panel';
@@ -9,7 +11,7 @@ import { openPersonDetectionPanel } from './components/person-detection-panel';
 import { openVoiceCommandPanel, recordTimedWords } from './components/voice-command-panel';
 import { NotebookWalkRunner } from './notebook-walk';
 import { DRIVE_SPEED_KEY, driveSpeedPercent, loadDriveSpeed, scaleDriveInput } from './drive-speed';
-import { rememberRobotAddress } from '../connection/auto-discovery';
+import { rememberRobotAddress, LocalDiscoveryUnavailable } from '../connection/auto-discovery';
 import { dogProfiles, rememberDog } from '../mobile/dog-profiles';
 import { renderHome, renderTools } from '../mobile/home';
 import { native, preview } from '../mobile/platform';
@@ -235,6 +237,7 @@ export class App {
   private closeNotebookPanel: ((preserveIdle?: boolean) => void) | null = null;
   private personSittingAt = -Infinity;
   private standingMotionRunner: StandingMotionRunner | null = null;
+  private sportSample: SportSample | null = null;
   private standingTelemetry: StandingTelemetry | null = null;
   private closeParrotPanel: (() => void) | null = null;
   /** In-flight arm (G1 teaching) requests keyed by request id → resolver.
@@ -490,7 +493,7 @@ export class App {
 
   private openHomeWifi(config: ConnectionConfig, hotspotVerified = true): void {
     const dog = dogProfiles.find(profile => profile.id === config.dogProfileId);
-    if (!dog || config.mode !== 'AP' || preview) return;
+    if (!dog || preview || (config.mode !== 'AP' && config.mode !== 'STA-L')) return;
     // Release AP WebRTC before Go2 drops its hotspot. Its disconnect callback
     // must not erase the form or restart Drive during the handoff.
     this.disconnect();
@@ -507,7 +510,7 @@ export class App {
         if (robot.ip) this.connectionPanel?.connectNow();
         else this.connectionPanel?.setStatus('Enter the Go2 address from your router or tap Find Go2.');
       }
-    }, hotspotVerified);
+    }, hotspotVerified, config.mode);
   }
 
   private showHubScreen(): void {
@@ -1885,6 +1888,7 @@ export class App {
       motionMode: this.robotState.motionMode, velocity: d.velocity?.slice(), bodyHeight: d.body_height,
     };
 
+    this.sportSample = { at:performance.now(), position:d.position?.slice(), velocity:d.velocity?.slice(), yaw:d.imu_state?.rpy?.[2] };
     if (d.position) this.robotState.position = d.position;
     if (d.velocity) this.robotState.velocity = d.velocity;
     if (currentMode !== undefined) this.robotState.mode = currentMode;
@@ -2666,11 +2670,44 @@ export class App {
         }
       },
     });
+    const device = programDevice({
+      available, sample:()=>this.sportSample,
+      stand:()=>runner.run({name:'stand',apiId:SPORT_CMD.StandUp},0,
+        {haltFirst:false,skipStandIfAlreadyStanding:true,standOnly:true}),
+      move:(x,y,z)=>{
+        if (!available() || this.publishRequestLogged(RTC_TOPIC.SPORT_MOD,SPORT_CMD.Move,JSON.stringify({x,y,z}),{label:'Program velocity'})===undefined)
+          throw new Error('Could not send velocity.');
+      },
+      halt:()=>{
+        if (!available() || this.publishRequestLogged(RTC_TOPIC.SPORT_MOD,SPORT_CMD.StopMove,'{}',{label:'Program halt'})===undefined)
+          throw new Error('Could not request stop.');
+      },
+      video:()=>this.videoStream,
+      audio:()=>this.audioEl?.srcObject instanceof MediaStream ? this.audioEl.srcObject : null,
+      cloud:()=>{
+        if (performance.now()-this.latestLidarAt>=1000) return null;
+        const odom=performance.now()-this.latestLocalRobotPoseAt<1000 && localLidarPose(this.latestLocalRobotPose);
+        if (!odom) return this.scene3d?.voxelMap.programCloud() ?? null;
+        const {x,y,z,w}=odom.orientation;
+        return this.scene3d?.voxelMap.programCloud({...odom.position,yaw:Math.atan2(2*(w*z+x*y),1-2*(y*y+z*z))}) ?? null;
+      },
+      request:(api,data)=>this.publishAudioRequest(api,data,true),
+      upload:(wav,name,check)=>this.uploadWavToLibrary(wav,name,undefined,check),
+    });
     this.closeNotebookPanel = (program ? openProgramPanel : openNotebookPanel)({
-      available, stream: () => this.videoStream,
+      available, begin:device.begin, device:device.device, stream: () => this.videoStream,
+      unavailableReason: () => {
+        if (preview) return 'This is the computer preview. Connect to a real dog outside preview mode.';
+        if (cloudApi.connectFamily !== 'Go2') return 'Connect to a Go2 to run this program.';
+        if (this.emergencyStopped) return 'Emergency stop is engaged. Close this panel and swipe the red bar right to release it.';
+        if (this.standingStop.active) return 'Controls are paused by Stop. Close this panel and press Resume controls.';
+        if (!handler || handler !== this.dataHandler || this.webrtc?.channel?.readyState !== 'open') return 'The robot control connection is not open. Close this panel and reconnect to the dog.';
+        if (this.currentScreen !== 'control') return 'Open the Drive screen, then reopen Open Program.';
+        return null;
+      },
       sitting: () => performance.now() - this.personSittingAt < 1000,
       standing: () => confirmedStanding(this.standingTelemetry, performance.now(), -Infinity),
-      cancel: () => { runner.cancel(); walker.cancel(); this.closeVoicePanel?.(); this.closeVoicePanel = null; },
+      cancel: () => { runner.cancel(); walker.cancel(); device.cancel(); this.closeVoicePanel?.(); this.closeVoicePanel = null; },
       stop: () => {
         if (!program) { this.stopRobot(); return; }
         // Keep the result/step log visible after Stop, while the same Stop
@@ -3119,6 +3156,11 @@ export class App {
       for (const msg of pendingMessages) this.dataHandler.handleMessage(msg);
     } catch (err) {
       if (attempt.signal.aborted) return;
+      if (err instanceof LocalDiscoveryUnavailable && config.mode === 'STA-L' && config.dogProfileId && !config.setupHomeWifi && !preview) {
+        this.connectionPanel?.setConnecting(false);
+        this.openHomeWifi(config, false);
+        return;
+      }
       const raw = err instanceof Error ? err.message : 'Connection failed';
       let message = friendlyConnectError(raw);
       if (!native && config.mode === 'AP' && /not responding|fetch|timeout|network/i.test(raw)) {
@@ -3417,6 +3459,7 @@ export class App {
     this.connectionPanel = null;
     this.standingTelemetry = null;
     this.personSittingAt = -Infinity;
+    this.sportSample = null;
     this.latestLidarData = null;this.latestLidarAt = -Infinity;
     this.latestLocalRobotPose = null;this.latestLocalRobotPoseAt = -Infinity;
     this.localConnectAbort?.abort(); this.localConnectAbort = null;

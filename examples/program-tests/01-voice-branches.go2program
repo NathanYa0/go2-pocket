@@ -1,0 +1,86 @@
+{
+  "format": "go2-pocket-program",
+  "version": 1,
+  "name": "01 Voice branches",
+  "steps": [
+    {
+      "action": "stand"
+    },
+    {
+      "action": "words",
+      "seconds": 3
+    },
+    {
+      "action": "if_words",
+      "contains": "sit",
+      "compact": false,
+      "then": [
+        {
+          "action": "sit"
+        },
+        {
+          "action": "wait",
+          "seconds": 2
+        }
+      ],
+      "otherwise": [
+        {
+          "action": "if_words",
+          "contains": "shake",
+          "compact": false,
+          "then": [
+            {
+              "action": "shake"
+            },
+            {
+              "action": "wait",
+              "seconds": 4
+            }
+          ],
+          "otherwise": []
+        }
+      ]
+    },
+    {
+      "action": "stand"
+    },
+    {
+      "action": "words",
+      "seconds": 5
+    },
+    {
+      "action": "if_words",
+      "contains": "laydown",
+      "compact": true,
+      "then": [
+        {
+          "action": "laydown"
+        },
+        {
+          "action": "wait",
+          "seconds": 3
+        }
+      ],
+      "otherwise": [
+        {
+          "action": "if_words",
+          "contains": "sit",
+          "compact": false,
+          "then": [
+            {
+              "action": "sit"
+            },
+            {
+              "action": "wait",
+              "seconds": 2
+            }
+          ],
+          "otherwise": []
+        }
+      ]
+    },
+    {
+      "action": "stop"
+    }
+  ]
+}

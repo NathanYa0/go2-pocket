@@ -1,0 +1,11 @@
+{
+  "format": "go2-pocket-program",
+  "version": 1,
+  "name": "REJECT-walk-too-long",
+  "steps": [
+    {
+      "action": "walk_forward",
+      "seconds": 3.1
+    }
+  ]
+}

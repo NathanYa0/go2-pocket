@@ -1,0 +1,32 @@
+{
+  "format": "go2-pocket-program",
+  "version": 1,
+  "name": "01-Sensors-and-close",
+  "steps": [
+    {
+      "action": "capabilities"
+    },
+    {
+      "action": "pose"
+    },
+    {
+      "action": "velocity"
+    },
+    {
+      "action": "camera"
+    },
+    {
+      "action": "wait",
+      "seconds": 3
+    },
+    {
+      "action": "lidar"
+    },
+    {
+      "action": "close"
+    },
+    {
+      "action": "shake"
+    }
+  ]
+}

@@ -1,0 +1,67 @@
+{
+  "format": "go2-pocket-program",
+  "version": 1,
+  "name": "02 Person then voice",
+  "steps": [
+    {
+      "action": "person",
+      "seconds": 12,
+      "then": [
+        {
+          "action": "stand"
+        },
+        {
+          "action": "words",
+          "seconds": 5
+        },
+        {
+          "action": "if_words",
+          "contains": "sit",
+          "compact": false,
+          "then": [
+            {
+              "action": "sit"
+            },
+            {
+              "action": "wait",
+              "seconds": 2
+            }
+          ],
+          "otherwise": [
+            {
+              "action": "if_words",
+              "contains": "shake",
+              "compact": false,
+              "then": [
+                {
+                  "action": "shake"
+                },
+                {
+                  "action": "wait",
+                  "seconds": 4
+                }
+              ],
+              "otherwise": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "action": "person",
+      "seconds": 3,
+      "then": [
+        {
+          "action": "shake"
+        },
+        {
+          "action": "wait",
+          "seconds": 4
+        }
+      ]
+    },
+    {
+      "action": "stop"
+    }
+  ]
+}

@@ -82,3 +82,45 @@ These checks compile the notebook cells, download both whole programs, import
 program bytes, preview with zero robot calls, and test
 file validation, readiness/backflip opt-in, and Stop during a pending action.
 They do not constitute supervised physical validation.
+
+## Simulator command coverage
+
+The [command checks](../examples/command-tests/README.md) give one example of
+each portable Go2 method. The simulator test also compiles each portable entry in
+`go2.commands.EXAMPLES`. These are command files with literal arguments.
+Pocket does not interpret Python, return Python objects or run arbitrary
+calculations on readings. Use the current simulator exporter and Pocket together.
+
+- `forward`, `turn` and `move` need an immediately following `dog.wait(0.1)`
+  to `dog.wait(3)`. The exporter combines the two lines into one timed velocity
+  request and Pocket requests a stop before continuing. The limits are ±1 m/s
+  forward, ±0.6 m/s left and ±1.5 rad/s yaw. Actual travel depends on firmware
+  and surfaces. Timed walk buttons retain their full joystick setting.
+- `stop`, `stop_code` and `close` end the whole program. The app remains connected.
+  `reset` records the reference at the beginning of **each run**. It stops,
+  checks recent odometry and requests standing if within 15 cm and 0.2 radians.
+  Missing telemetry or being outside tolerance ends the run. The operator must
+  return the robot manually. Never use an equal reverse time as a position check.
+- `on_person_seen` waits once for up to 20 seconds. Use `when_person` for a
+  custom timeout. `person_visible` sits and checks for one second. Both log
+  the result. Unlike background callbacks, these steps block the next step.
+- `pose`, `velocity` and `capabilities` print telemetry or link information.
+  A connected stream does not confirm firmware support for a trick.
+  `camera()` displays a single frame. `lidar()` displays a top view of sampled
+  voxels with an approximate body-height reading when odometry is available.
+  These visuals are for inspection only. They cannot establish obstacle clearance.
+  Pocket program files exclude `automap()`.
+  For exploration use the separate Maps workflow with its own operator checks.
+- `say("name")` requires a unique clip name already in the Go2 audio library.
+  No laptop path or audio file is embedded. `listen(3)` captures 1–15 seconds
+  of robot microphone audio in memory. Get permission from nearby people.
+  `say_again()` repeats the last clip from this run and saves a recording to
+  the robot library on first playback. Use `wait` to give playback time before
+  `hush()` or program completion. Speech recognition uses `wait_for_words`.
+- The command-check backflip file is **preview only**. It uses version 2 with
+  a mandatory preview flag so older Pocket builds reject it. Ordinary version 1
+  backflip exports still require the existing separate operator authorization.
+
+Regenerate with the simulator virtual environment's Python running
+`scripts/make-command-tests.py`, then run `node scripts/check-command-tests.mjs`.
+The browser suite uses generated sound and video and mock robot transport.

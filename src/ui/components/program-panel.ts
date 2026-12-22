@@ -1,7 +1,8 @@
-import { hasBackflip, parseProgram, ProgramRunner, type PocketProgram } from '../program-runner';
+import { hasBackflip, parseProgram, ProgramRunner, type ProgramOptions, type PocketProgram } from '../program-runner';
 import { waitForProgramPerson } from '../program-person';
-interface Options {
+interface Options extends Pick<ProgramOptions, 'begin' | 'device'> {
   available(): boolean;
+  unavailableReason?(): string | null;
   sitting?(): boolean;
   motion(action: string, seconds?: number): Promise<string | void>;
   stream(): MediaStream | null;
@@ -23,11 +24,13 @@ export function openProgramPanel(options: Options): (preserveIdle?: boolean) => 
       <label>Words <input data-words value="please sit down"></label>
       <label><input data-person type="checkbox" checked> Pretend a person appears</label>
     </details>
+    <p data-info hidden></p>
     <label data-flip-label hidden><input data-flip type="checkbox"> This robot supports backflip; clear space and remote ready. Allow this program's backflip.</label>
-    <p>Walking uses 100% joystick input, up to 3 seconds per step. Keep space clear and the physical remote ready. STOP PROGRAM / Space / Escape cancels while Pocket is focused. A broken link can prevent stop delivery.</p>
+    <p>Timed walks use 100% joystick input. Velocity steps use sport mode. Both request a stop after at most 3 seconds per step. Keep space clear and the physical remote ready. STOP PROGRAM / Space / Escape cancels while Pocket is focused. A broken link can prevent stop delivery.</p>
     <label><input data-ready type="checkbox"> Ready to move the real dog; space is clear and remote is ready.</label>
     <div class="program-run-buttons"><button data-test disabled>Test (no movement)</button><button data-run disabled>Run on Dog</button></div>
-    <p data-status role="status">Choose a program. Test never sends robot commands.</p><pre data-log style="white-space:pre-wrap;max-height:180px;overflow:auto"></pre>`;
+    <p data-run-blocked role="status" hidden></p>
+    <p data-status role="status">Choose a program. Test never sends robot commands.</p><pre data-log style="white-space:pre-wrap;max-height:180px;overflow:auto"></pre><canvas data-frame hidden style="max-width:100%"></canvas>`;
   const get = <T extends Element>(q: string) => dialog.querySelector<T>(q)!;
   const status = get<HTMLElement>('[data-status]'), log = get<HTMLElement>('[data-log]');
   const file = get<HTMLInputElement>('[data-file]'), test = get<HTMLButtonElement>('[data-test]'), run = get<HTMLButtonElement>('[data-run]');
@@ -39,7 +42,16 @@ export function openProgramPanel(options: Options): (preserveIdle?: boolean) => 
   });
   const update = () => {
     test.disabled = busy || !program;
-    run.disabled = busy || !program || !ready.checked || !options.available() || (hasBackflip(program.steps) && !flip.checked);
+    const reason = busy ? 'A program is already running.'
+      : !program ? 'Open a program file first.'
+      : program.previewOnly ? 'This file is preview-only. Export a program that supports the real dog.'
+      : !options.available() ? options.unavailableReason?.() || 'Robot control connection unavailable. Close this panel and reconnect.'
+      : !ready.checked ? 'Check Ready to move when the space is clear and the remote is ready.'
+      : hasBackflip(program.steps) && !flip.checked ? 'Confirm the backflip checkbox before running this program.' : '';
+    run.disabled = !!reason;
+    const blocked = get<HTMLElement>('[data-run-blocked]');
+    blocked.textContent = reason ? `Cannot run: ${reason}` : '';
+    blocked.hidden = !reason;
     get<HTMLButtonElement>('[data-open]').disabled = busy;
   };
   const close = (preserveIdle = false) => {
@@ -61,6 +73,8 @@ export function openProgramPanel(options: Options): (preserveIdle?: boolean) => 
   const hidden = () => { if (document.hidden) close(true); };
   get<HTMLButtonElement>('[data-open]').onclick = () => file.click();
   file.onchange = async () => {
+    get<HTMLElement>('[data-info]').hidden=true;
+    get<HTMLCanvasElement>('[data-frame]').hidden=true;
     program = null; ready.checked = flip.checked = false; log.textContent = ''; update();
     try {
       const chosen = file.files?.[0]; if (!chosen) return;
@@ -69,13 +83,28 @@ export function openProgramPanel(options: Options): (preserveIdle?: boolean) => 
       if (closed) return; program = parsed;
       get<HTMLElement>('[data-name]').textContent = program.name;
       get<HTMLElement>('[data-flip-label]').hidden = !hasBackflip(program.steps);
+      const info = get<HTMLElement>('[data-info]');
+      const actions = new Set<string>();
+      function collect(steps: PocketProgram['steps']) {
+        for (const step of steps) { actions.add(step.action); collect(step.then ?? []); collect(step.otherwise ?? []); }
+      }
+      collect(parsed.steps);
+      info.textContent = [
+        parsed.previewOnly && 'Preview only. Run on Dog is disabled.',
+        actions.has('reset') && 'Reset checks the start position. Return manually if needed.',
+        actions.has('listen') && 'Listen records the dog microphone. Replay saves the clip to the robot library.',
+        actions.has('say') && 'Say plays a named clip from the robot library.',
+        actions.has('person_visible') && 'Person check sits first and watches for one second.',
+      ].filter(Boolean).join(' ');
+      info.hidden = !info.textContent;
       status.textContent = 'Loaded. Press Test first to preview the steps.';
     } catch (error) { status.textContent = String(error); }
     update();
   };
   const start = async (preview: boolean) => {
     if (busy || !program) return;
-    if (!preview && (!options.available() || !ready.checked || (hasBackflip(program.steps) && !flip.checked))) return;
+    if (!preview && (program.previewOnly || !options.available() || !ready.checked || (hasBackflip(program.steps) && !flip.checked))) return;
+    get<HTMLCanvasElement>('[data-frame]').hidden=true;
     busy = true; log.textContent = ''; update();
     try {
       await runner.run(program, preview, get<HTMLInputElement>('[data-words]').value, get<HTMLInputElement>('[data-person]').checked);
@@ -91,5 +120,6 @@ export function openProgramPanel(options: Options): (preserveIdle?: boolean) => 
   document.addEventListener('keydown', key, true);
   const timer = setInterval(update, 150);
   document.body.appendChild(dialog); dialog.showModal();
+  update();
   return close;
 }

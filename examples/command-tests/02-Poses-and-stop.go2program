@@ -1,0 +1,44 @@
+{
+  "format": "go2-pocket-program",
+  "version": 1,
+  "name": "02-Poses-and-stop",
+  "steps": [
+    {
+      "action": "reset"
+    },
+    {
+      "action": "stand"
+    },
+    {
+      "action": "wait",
+      "seconds": 2
+    },
+    {
+      "action": "shake"
+    },
+    {
+      "action": "wait",
+      "seconds": 4
+    },
+    {
+      "action": "sit"
+    },
+    {
+      "action": "wait",
+      "seconds": 3
+    },
+    {
+      "action": "laydown"
+    },
+    {
+      "action": "wait",
+      "seconds": 3
+    },
+    {
+      "action": "stop"
+    },
+    {
+      "action": "shake"
+    }
+  ]
+}

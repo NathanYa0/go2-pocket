@@ -1,0 +1,17 @@
+{
+  "format": "go2-pocket-program",
+  "version": 1,
+  "name": "Workshop pause",
+  "steps": [
+    {
+      "action": "sit"
+    },
+    {
+      "action": "wait",
+      "seconds": 3
+    },
+    {
+      "action": "stand"
+    }
+  ]
+}

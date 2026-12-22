@@ -1,6 +1,7 @@
 import type { Plugin } from 'vite';
 import http from 'node:http';
 import https from 'node:https';
+import { transportFailure } from '../server/diagnostics';
 import { DEFAULT_SCAN_TIMEOUT, scanForRobots } from '../server/robot-scanner';
 
 // ── Vite Plugin ──
@@ -211,6 +212,7 @@ export function robotProxyPlugin(): Plugin {
           );
 
           proxyReq.on('error', (err) => {
+            transportFailure(host, port, err);
             res.statusCode = 502;
             res.end(`Proxy error: ${err.message}`);
           });

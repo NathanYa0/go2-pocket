@@ -1,5 +1,6 @@
 /** Resolve a local robot without guessing addresses or resuming robot actions. */
 export type LocalMethod = 'new' | 'old';
+export class LocalDiscoveryUnavailable extends Error {}
 export interface FoundRobot { ip: string; sn: string }
 export function fullRobotSerial(value: string): boolean { return /^[A-Za-z0-9]{16}$/.test(value); }
 export function validRobotIp(value: string): boolean {
@@ -56,7 +57,7 @@ export async function discoverLocalRobot(o: Options): Promise<FoundRobot & { met
     // Retry a found-but-not-ready service once in the second round.
     attempted.clear();
   }
-  throw new Error('Cannot reach your robot after automatic discovery. Check that it has joined this Wi-Fi and that the network allows devices to communicate. Bluetooth can help with Wi-Fi setup; manual IP entry is also available.');
+  throw new LocalDiscoveryUnavailable('Cannot reach your robot after automatic discovery. Check that it has joined this Wi-Fi and that the network allows devices to communicate. Bluetooth can help with Wi-Fi setup; manual IP entry is also available.');
 }
 
 /** Cache only after authenticated validation, keyed by stable identity. */
