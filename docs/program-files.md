@@ -61,7 +61,9 @@ calibrated metres-per-second command. Trick requests do not confirm completion;
 the examples include settling waits before stopping or sending another action.
 
 Named motions retain Pocket's standing confirmation. Timed walking retains
-zero-input/StopMove cleanup. Stop, failed actions, completion, hidden page,
+zero-input/StopMove cleanup. Finishing the last step normally sends zero input
+and StopMove without locking the controls. For a standing pause use stand and
+wait. Explicit stop or close steps, manual Stop, failed actions, hidden page,
 navigation, and observed connection loss cancel future program steps and request
 Stop. No old program resumes automatically. Software cannot deliver Stop over
 a broken link or guarantee aborting an airborne flip: retain the physical remote.
@@ -96,6 +98,8 @@ calculations on readings. Use the current simulator exporter and Pocket together
   request and Pocket requests a stop before continuing. The limits are ±1 m/s
   forward, ±0.6 m/s left and ±1.5 rad/s yaw. Actual travel depends on firmware
   and surfaces. Timed walk buttons retain their full joystick setting.
+  In-place turns use the right joystick, scaled proportionally to the yaw
+  limit. The requested rate does not guarantee a particular angle.
 - `stop`, `stop_code` and `close` end the whole program. The app remains connected.
   `reset` records the reference at the beginning of **each run**. It stops,
   checks recent odometry and requests standing if within 15 cm and 0.2 radians.

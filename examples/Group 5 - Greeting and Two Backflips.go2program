@@ -1,0 +1,69 @@
+{
+  "format": "go2-pocket-program",
+  "version": 1,
+  "name": "Group 5 - Greeting and Two Backflips",
+  "steps": [
+    {
+      "action": "hush"
+    },
+    {
+      "action": "person",
+      "seconds": 10,
+      "then": [
+        {
+          "action": "stand"
+        },
+        {
+          "action": "wait",
+          "seconds": 5
+        },
+        {
+          "action": "walk_forward",
+          "seconds": 1
+        },
+        {
+          "action": "sit"
+        },
+        {
+          "action": "wait",
+          "seconds": 1
+        },
+        {
+          "action": "stand"
+        },
+        {
+          "action": "shake"
+        },
+        {
+          "action": "wait",
+          "seconds": 4
+        },
+        {
+          "action": "walk_backward",
+          "seconds": 1
+        },
+        {
+          "action": "wait",
+          "seconds": 5
+        },
+        {
+          "action": "backflip"
+        },
+        {
+          "action": "wait",
+          "seconds": 5
+        },
+        {
+          "action": "stand"
+        },
+        {
+          "action": "backflip"
+        },
+        {
+          "action": "wait",
+          "seconds": 5
+        }
+      ]
+    }
+  ]
+}

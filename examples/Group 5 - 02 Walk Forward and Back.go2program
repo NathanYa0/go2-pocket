@@ -1,0 +1,25 @@
+{
+  "format": "go2-pocket-program",
+  "name": "Group 5 - 02 Walk Forward and Back",
+  "version": 1,
+  "steps": [
+    {
+      "action": "stand"
+    },
+    {
+      "action": "walk_forward",
+      "seconds": 1
+    },
+    {
+      "action": "wait",
+      "seconds": 1
+    },
+    {
+      "action": "walk_backward",
+      "seconds": 1
+    },
+    {
+      "action": "stand"
+    }
+  ]
+}

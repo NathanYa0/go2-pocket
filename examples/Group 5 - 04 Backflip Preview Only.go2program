@@ -1,0 +1,17 @@
+{
+  "format": "go2-pocket-program",
+  "name": "Group 5 - 04 Backflip Preview Only",
+  "version": 2,
+  "previewOnly": true,
+  "steps": [
+    {
+      "action": "stand"
+    },
+    {
+      "action": "backflip"
+    },
+    {
+      "action": "stand"
+    }
+  ]
+}

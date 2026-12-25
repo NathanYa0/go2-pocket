@@ -1,0 +1,140 @@
+{
+  "format": "go2-pocket-program",
+  "version": 1,
+  "name": "Aura Walk",
+  "steps": [
+    {
+      "action": "person",
+      "seconds": 20,
+      "then": [
+        {
+          "action": "stand"
+        },
+        {
+          "action": "wait",
+          "seconds": 1
+        },
+        {
+          "action": "sit"
+        },
+        {
+          "action": "wait",
+          "seconds": 2
+        },
+        {
+          "action": "shake"
+        },
+        {
+          "action": "wait",
+          "seconds": 4
+        },
+        {
+          "action": "walk_backward",
+          "seconds": 0.3
+        },
+        {
+          "action": "stand"
+        },
+        {
+          "action": "wait",
+          "seconds": 1
+        },
+        {
+          "action": "move",
+          "seconds": 2.5,
+          "vx": 0,
+          "vy": 0,
+          "wz": 1.28
+        },
+        {
+          "action": "sit"
+        },
+        {
+          "action": "wait",
+          "seconds": 0.2
+        },
+        {
+          "action": "stand"
+        },
+        {
+          "action": "wait",
+          "seconds": 0.2
+        },
+        {
+          "action": "sit"
+        },
+        {
+          "action": "wait",
+          "seconds": 0.2
+        },
+        {
+          "action": "stand"
+        },
+        {
+          "action": "wait",
+          "seconds": 0.2
+        },
+        {
+          "action": "sit"
+        },
+        {
+          "action": "wait",
+          "seconds": 0.2
+        },
+        {
+          "action": "stand"
+        },
+        {
+          "action": "wait",
+          "seconds": 0.2
+        },
+        {
+          "action": "sit"
+        },
+        {
+          "action": "wait",
+          "seconds": 0.2
+        },
+        {
+          "action": "stand"
+        },
+        {
+          "action": "wait",
+          "seconds": 0.2
+        },
+        {
+          "action": "sit"
+        },
+        {
+          "action": "wait",
+          "seconds": 0.2
+        },
+        {
+          "action": "stand"
+        },
+        {
+          "action": "wait",
+          "seconds": 0.2
+        },
+        {
+          "action": "sit"
+        },
+        {
+          "action": "wait",
+          "seconds": 0.2
+        },
+        {
+          "action": "stand"
+        },
+        {
+          "action": "wait",
+          "seconds": 0.2
+        },
+        {
+          "action": "wait",
+          "seconds": 1
+        }
+      ]
+    }
+  ]
+}

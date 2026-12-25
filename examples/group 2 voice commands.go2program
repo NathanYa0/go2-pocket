@@ -1,0 +1,221 @@
+{
+  "format": "go2-pocket-program",
+  "version": 1,
+  "name": "group 2 voice commands",
+  "steps": [
+    {
+      "action": "stand"
+    },
+    {
+      "action": "words",
+      "seconds": 3
+    },
+    {
+      "action": "if_words",
+      "contains": "stop",
+      "then": [
+        {
+          "action": "stop"
+        }
+      ],
+      "otherwise": []
+    },
+    {
+      "action": "if_words",
+      "contains": "quit",
+      "then": [
+        {
+          "action": "stop"
+        }
+      ],
+      "otherwise": []
+    },
+    {
+      "action": "if_words",
+      "contains": "don't",
+      "then": [
+        {
+          "action": "stop"
+        }
+      ],
+      "otherwise": []
+    },
+    {
+      "action": "if_words",
+      "contains": "don’t",
+      "then": [
+        {
+          "action": "stop"
+        }
+      ],
+      "otherwise": []
+    },
+    {
+      "action": "if_words",
+      "contains": "do not",
+      "then": [
+        {
+          "action": "stop"
+        }
+      ],
+      "otherwise": []
+    },
+    {
+      "action": "if_words",
+      "contains": "dont",
+      "then": [
+        {
+          "action": "stop"
+        }
+      ],
+      "otherwise": []
+    },
+    {
+      "action": "if_words",
+      "contains": "backflip",
+      "then": [
+        {
+          "action": "stop"
+        }
+      ],
+      "otherwise": []
+    },
+    {
+      "action": "if_words",
+      "contains": "back flip",
+      "then": [
+        {
+          "action": "stop"
+        }
+      ],
+      "otherwise": []
+    },
+    {
+      "action": "if_words",
+      "contains": "sit",
+      "then": [
+        {
+          "action": "sit"
+        },
+        {
+          "action": "stop"
+        }
+      ],
+      "otherwise": []
+    },
+    {
+      "action": "if_words",
+      "contains": "shake",
+      "then": [
+        {
+          "action": "shake"
+        },
+        {
+          "action": "stop"
+        }
+      ],
+      "otherwise": []
+    },
+    {
+      "action": "if_words",
+      "contains": "lay",
+      "then": [
+        {
+          "action": "laydown"
+        },
+        {
+          "action": "stop"
+        }
+      ],
+      "otherwise": []
+    },
+    {
+      "action": "if_words",
+      "contains": "down",
+      "then": [
+        {
+          "action": "laydown"
+        },
+        {
+          "action": "stop"
+        }
+      ],
+      "otherwise": []
+    },
+    {
+      "action": "if_words",
+      "contains": "stand",
+      "then": [
+        {
+          "action": "stand"
+        },
+        {
+          "action": "stop"
+        }
+      ],
+      "otherwise": []
+    },
+    {
+      "action": "if_words",
+      "contains": "back",
+      "then": [
+        {
+          "action": "walk_backward",
+          "seconds": 1.5
+        },
+        {
+          "action": "stop"
+        }
+      ],
+      "otherwise": []
+    },
+    {
+      "action": "if_words",
+      "contains": "forward",
+      "then": [
+        {
+          "action": "walk_forward",
+          "seconds": 1.5
+        },
+        {
+          "action": "stop"
+        }
+      ],
+      "otherwise": []
+    },
+    {
+      "action": "if_words",
+      "contains": "walk",
+      "then": [
+        {
+          "action": "walk_forward",
+          "seconds": 1.5
+        },
+        {
+          "action": "stop"
+        }
+      ],
+      "otherwise": []
+    },
+    {
+      "action": "if_words",
+      "contains": "turn",
+      "then": [
+        {
+          "action": "move",
+          "vx": 0,
+          "vy": 0,
+          "wz": 0.8,
+          "seconds": 1.5
+        },
+        {
+          "action": "stop"
+        }
+      ],
+      "otherwise": []
+    },
+    {
+      "action": "stop"
+    }
+  ]
+}

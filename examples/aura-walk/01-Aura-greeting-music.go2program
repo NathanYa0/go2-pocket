@@ -1,0 +1,40 @@
+{
+  "format": "go2-pocket-program",
+  "version": 1,
+  "name": "01-Aura-greeting-music",
+  "steps": [
+    {
+      "action": "say",
+      "clip": "aura_walk.mp3"
+    },
+    {
+      "action": "person",
+      "seconds": 20,
+      "then": [
+        {
+          "action": "hush"
+        },
+        {
+          "action": "say",
+          "clip": "verity.mp3"
+        },
+        {
+          "action": "sit"
+        },
+        {
+          "action": "wait",
+          "seconds": 2
+        },
+        {
+          "action": "shake"
+        }
+      ]
+    },
+    {
+      "action": "hush"
+    },
+    {
+      "action": "stop"
+    }
+  ]
+}

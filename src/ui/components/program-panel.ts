@@ -1,6 +1,6 @@
 import { hasBackflip, parseProgram, ProgramRunner, type ProgramOptions, type PocketProgram } from '../program-runner';
 import { waitForProgramPerson } from '../program-person';
-interface Options extends Pick<ProgramOptions, 'begin' | 'device'> {
+interface Options extends Pick<ProgramOptions, 'begin' | 'device' | 'finish'> {
   available(): boolean;
   unavailableReason?(): string | null;
   sitting?(): boolean;
@@ -26,7 +26,7 @@ export function openProgramPanel(options: Options): (preserveIdle?: boolean) => 
     </details>
     <p data-info hidden></p>
     <label data-flip-label hidden><input data-flip type="checkbox"> This robot supports backflip; clear space and remote ready. Allow this program's backflip.</label>
-    <p>Timed walks use 100% joystick input. Velocity steps use sport mode. Both request a stop after at most 3 seconds per step. Keep space clear and the physical remote ready. STOP PROGRAM / Space / Escape cancels while Pocket is focused. A broken link can prevent stop delivery.</p>
+    <p>Timed walks use 100% joystick input. In-place turns use the right joystick. Other velocity steps use sport mode. Both request a stop after at most 3 seconds per step. Keep space clear and the physical remote ready. STOP PROGRAM / Space / Escape cancels while Pocket is focused. A broken link can prevent stop delivery.</p>
     <label><input data-ready type="checkbox"> Ready to move the real dog; space is clear and remote is ready.</label>
     <div class="program-run-buttons"><button data-test disabled>Test (no movement)</button><button data-run disabled>Run on Dog</button></div>
     <p data-run-blocked role="status" hidden></p>
@@ -108,7 +108,7 @@ export function openProgramPanel(options: Options): (preserveIdle?: boolean) => 
     busy = true; log.textContent = ''; update();
     try {
       await runner.run(program, preview, get<HTMLInputElement>('[data-words]').value, get<HTMLInputElement>('[data-person]').checked);
-      if (!closed) status.textContent = preview ? 'Test done — no robot commands sent.' : 'Program done. Stop requested.';
+      if (!closed) status.textContent = preview ? 'Test done — no robot commands sent.' : 'Program finished.';
     } catch (error) { if (!closed) status.textContent = String(error); }
     finally { busy = false; ready.checked = false; if (!closed) update(); }
   };

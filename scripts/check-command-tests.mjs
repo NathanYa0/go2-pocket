@@ -42,6 +42,7 @@ try {
     let person=true,words="SIT",x=0,online=true,cloud=true,clip='',calls=[],log=[];
     const io={
       available:()=>online,stand:async()=>calls.push('stand'),halt:()=>calls.push('halt'),
+      turn:async(yaw,seconds)=>{calls.push(["turn",yaw,seconds],"halt");},
       move:(vx,vy,wz)=>{calls.push([vx,vy,wz]);x+=vx*.05;},
       sample:()=>({at:performance.now(),position:[x,0,0],velocity:[0,0,0],yaw:0}),
       video:()=>video,audio:()=>dest.stream,
@@ -84,7 +85,7 @@ try {
   assert.deepEqual(sound.calls,['upload',1001,1002,1003,1001,1002,1003,'stop']);
   assert.deepEqual(walk.calls,['walk_forward','walk_backward','stop']);
   const axes=move.calls.filter(Array.isArray).map(a=>a.join(','));
-  assert.deepEqual([...new Set(axes)],['0.3,0,0','0,0,0.5','0,0.25,0']);
+  assert.deepEqual([...new Set(axes)],['0.3,0,0','turn,0.5,0.6','0,0.25,0']);
   assert.equal(move.calls.filter(a=>a==='halt').length,4);
   assert.match(move.error,/Return manually/);
   assert.match(flip.error,/Preview only/);assert.deepEqual(flip.calls,[]);

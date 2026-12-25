@@ -1,0 +1,13 @@
+{
+  "format": "go2-pocket-program",
+  "version": 1,
+  "name": "Maze sensor check only (no walking)",
+  "steps": [
+    {"action":"capabilities"},
+    {"action":"pose"},
+    {"action":"lidar"},
+    {"action":"wait","seconds":1},
+    {"action":"lidar"},
+    {"action":"stop"}
+  ]
+}

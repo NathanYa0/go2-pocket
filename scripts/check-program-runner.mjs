@@ -43,3 +43,26 @@ const customPersonWait=new ProgramRunner({available:()=>true,motion:async action
 await customPersonWait.run(make([{action:'person',seconds:5,then:[{action:'shake'}]}]));
 assert.deepEqual(noPerson,['sit',5,'stand']);
 console.log('PASS: person wait uses the program duration, then stands without greeting when nobody appears.');
+
+// A normal pause never engages the red Stop latch. Explicit Stop still ends the file.
+for (const kind of ['normal','explicit','failed halt']) {
+  const events=[];
+  const runner=new ProgramRunner({available:()=>true, motion:async a=>{events.push(a);},
+    person:async()=>false, cancel:()=>{}, progress:()=>{}, stop:()=>events.push('latch'),
+    finish:()=>{events.push('halt');if(kind==='failed halt')throw new Error('halt failed');}});
+  const p=make([{action:'stand'},{action:'wait',seconds:.1},
+    ...(kind==='explicit'?[{action:'stop'}]:[]),{action:'sit'}]);
+  await runner.run(p,true);
+  assert.deepEqual(events,[]);
+  if(kind==='failed halt')await assert.rejects(runner.run(p),/halt failed/);
+  else await runner.run(p);
+  assert.deepEqual(events,kind==='explicit'?['stand','latch']:
+    kind==='normal'?['stand','sit','halt']:['stand','sit','halt','latch']);
+}
+console.log('PASS: normal finish, explicit Stop, and failed halt fallback.');
+
+const messages = [];
+const turnPreview = new ProgramRunner({progress: message=>messages.push(message)});
+await turnPreview.run(make([{action:'move',vx:0,vy:0,wz:1.28,seconds:2.5}]),true);
+assert.ok(messages.includes('Turn left 1.28 rad/s for 2.5s'));
+assert.ok(!messages.some(message=>/forward|sidestep/i.test(message)));

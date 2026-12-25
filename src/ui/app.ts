@@ -4,6 +4,7 @@ import { matchTimedVoiceCommand } from './timed-voice-commands';
 import { openNotebookPanel } from './components/notebook-panel';
 import { openProgramPanel } from './components/program-panel';
 import { StandingStop } from './standing-stop';
+import { showStandingWarning } from './components/standing-warning';
 import { StandingMotionRunner, matchSpeechMotion, confirmedStanding, SPEECH_MOTIONS, PERSON_GREETING, type StandingTelemetry } from './speech-motions';
 import { REQUIRE_STANDING_FOR_SPEECH } from './speech-settings';
 import { PersonGreetingAudio } from './person-greeting-audio';
@@ -2652,15 +2653,15 @@ export class App {
     const runner = this.createStandingMotionRunner(available);
     const walker = new NotebookWalkRunner({
       available,
-      stand: () => runner.run({name:'stand',apiId:SPORT_CMD.StandUp},0,
-        {haltFirst:false,skipStandIfAlreadyStanding:true,standOnly:true}),
+      stand: async () => { await runner.run({name:'stand',apiId:SPORT_CMD.StandUp},0,
+        {haltFirst:false,skipStandIfAlreadyStanding:true,standOnly:true}); },
       freeWalk: () => {
         if (!available() || this.publishRequestLogged(RTC_TOPIC.SPORT_MOD, SPORT_CMD.FreeWalk, '{"data":true}', {label:'Notebook walk mode'}) === undefined)
           throw new Error('Could not request Free Walk.');
       },
-      send: ly => {
+      send: (ly,rx) => {
         if (!available()) throw new Error('Robot disconnected or stopped.');
-        handler!.publish(RTC_TOPIC.WIRELESS_CONTROLLER, {lx:0,ly,rx:0,ry:0,keys:0});
+        handler!.publish(RTC_TOPIC.WIRELESS_CONTROLLER, {lx:0,ly,rx,ry:0,keys:0});
       },
       halt: () => {
         // Zero the original connection, never a replacement robot's connection.
@@ -2672,8 +2673,9 @@ export class App {
     });
     const device = programDevice({
       available, sample:()=>this.sportSample,
-      stand:()=>runner.run({name:'stand',apiId:SPORT_CMD.StandUp},0,
-        {haltFirst:false,skipStandIfAlreadyStanding:true,standOnly:true}),
+      turn:(yaw,seconds)=>walker.turn(yaw,seconds),
+      stand:async()=>{ await runner.run({name:'stand',apiId:SPORT_CMD.StandUp},0,
+        {haltFirst:false,skipStandIfAlreadyStanding:true,standOnly:true}); },
       move:(x,y,z)=>{
         if (!available() || this.publishRequestLogged(RTC_TOPIC.SPORT_MOD,SPORT_CMD.Move,JSON.stringify({x,y,z}),{label:'Program velocity'})===undefined)
           throw new Error('Could not send velocity.');
@@ -2696,6 +2698,13 @@ export class App {
     });
     this.closeNotebookPanel = (program ? openProgramPanel : openNotebookPanel)({
       available, begin:device.begin, device:device.device, stream: () => this.videoStream,
+      finish: () => {
+        if (!available()) throw new Error('Connection unavailable at program end.');
+        handler!.publish(RTC_TOPIC.WIRELESS_CONTROLLER, {lx:0,ly:0,rx:0,ry:0,keys:0});
+        if (this.publishRequestLogged(RTC_TOPIC.SPORT_MOD, SPORT_CMD.StopMove, '{}',
+          { priority:true, label:'Program complete' }) === undefined)
+          throw new Error('Could not halt at program end.');
+      },
       unavailableReason: () => {
         if (preview) return 'This is the computer preview. Connect to a real dog outside preview mode.';
         if (cloudApi.connectFamily !== 'Go2') return 'Connect to a Go2 to run this program.';
@@ -2772,8 +2781,13 @@ export class App {
   }
 
   private createStandingMotionRunner(available: () => boolean): StandingMotionRunner {
+    let clearWarning = () => {};
     return new StandingMotionRunner({
       available, state: () => this.standingTelemetry,
+      standingWarning: message => {
+        clearWarning();
+        clearWarning = message ? showStandingWarning(message, () => this.stopRobot()) : () => {};
+      },
       send: (api, parameter) => {
         if (!available()) throw new Error('Robot unavailable or controls stopped.');
         const id = api === SPORT_CMD.StandUp ? this.requestStand()

@@ -6,6 +6,7 @@ export interface SportSample { at: number; position?: number[]; velocity?: numbe
 interface Inputs {
   available(): boolean;
   stand(): Promise<void>;
+  turn(yaw:number,seconds:number): Promise<void>;
   move(x:number,y:number,z:number): void;
   halt(): void;
   sample(): SportSample | null;
@@ -54,6 +55,11 @@ export function programDevice(io: Inputs) {
     const seconds = s.seconds ?? 0;
     switch (s.action) {
       case 'move': {
+        if (s.vx === 0 && s.vy === 0 && s.wz) {
+          await io.turn(s.wz, seconds);
+          check();
+          return 'Joystick turn ended. Stop requested.';
+        }
         await io.stand(); check();
         const end = performance.now()+seconds*1000;
         try {

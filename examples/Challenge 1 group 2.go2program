@@ -1,0 +1,16 @@
+{
+  "format": "go2-pocket-program",
+  "name": "Challenge 1",
+  "version": 1,
+  "steps": [
+    {
+      "action": "person",
+      "seconds": 1,
+      "then": [
+        {
+          "action": "laydown"
+        }
+      ]
+    }
+  ]
+}

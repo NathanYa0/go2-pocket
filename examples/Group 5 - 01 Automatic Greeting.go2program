@@ -1,0 +1,23 @@
+{
+  "format": "go2-pocket-program",
+  "name": "Group 5 - 01 Automatic Greeting",
+  "version": 1,
+  "steps": [
+    {
+      "action": "person",
+      "seconds": 20,
+      "then": [
+        {
+          "action": "stand"
+        },
+        {
+          "action": "shake"
+        },
+        {
+          "action": "wait",
+          "seconds": 4
+        }
+      ]
+    }
+  ]
+}

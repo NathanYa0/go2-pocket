@@ -54,6 +54,7 @@ export function hasBackflip(steps: ProgramStep[]): boolean {
 }
 export interface ProgramOptions {
   begin?(): void;
+  finish?(): void; // Natural completion only. Manual Stop and failures still latch.
   device?(step: ProgramStep, signal: AbortSignal): Promise<string>;
   available(): boolean;
   motion(action: string, seconds?: number): Promise<string | void>;
@@ -93,7 +94,13 @@ export class ProgramRunner {
         check();
         this.options.progress(`${preview ? 'TEST' : 'RUN'} step ${++number}: ${s.action}${s.seconds ? ` (${s.seconds}s)` : ''}`);
         if (s.action === 'stop' || s.action === 'close') return false;
-        if (s.action === 'move') this.options.progress('Forward / left / turn: ' + [s.vx,s.vy,s.wz].join(' / '));
+        if (s.action === 'move') {
+          const directions = [];
+          if (s.vx) directions.push((s.vx > 0 ? 'Forward ' : 'Backward ') + Math.abs(s.vx) + ' m/s');
+          if (s.vy) directions.push((s.vy > 0 ? 'Sidestep left ' : 'Sidestep right ') + Math.abs(s.vy) + ' m/s');
+          if (s.wz) directions.push((s.wz > 0 ? 'Turn left ' : 'Turn right ') + Math.abs(s.wz) + ' rad/s');
+          this.options.progress((directions.join(', ') || 'Hold still') + ' for ' + s.seconds + 's');
+        }
         if (s.action === 'say') this.options.progress('Library clip: ' + s.clip);
         if (s.action === 'reset') this.options.progress('Check start position. If away, end and return manually.');
         if (s.action === 'person_visible') {
@@ -146,12 +153,23 @@ export class ProgramRunner {
       rejectCancelled = () => reject(new Error('Program cancelled.'));
       signal.addEventListener('abort', rejectCancelled, { once: true });
     });
-    try { check(); if (!preview) this.options.begin?.(); await Promise.race([visit(program.steps), cancelled]); check(); }
+    let finished = false;
+    try {
+      check();
+      if (!preview) this.options.begin?.();
+      const complete = await Promise.race([visit(program.steps), cancelled]);
+      check();
+      if (complete && !preview && this.options.finish) {
+        this.options.cancel();
+        this.options.finish();
+        finished = true;
+      }
+    }
     finally {
       clearInterval(watchdog); clearTimeout(deadline);
       signal.removeEventListener('abort', abortHardware);
       signal.removeEventListener('abort', rejectCancelled);
-      if (!preview && !signal.aborted) abortHardware();
+      if (!preview && !signal.aborted && !finished) abortHardware();
       this.controller = null;
     }
   }

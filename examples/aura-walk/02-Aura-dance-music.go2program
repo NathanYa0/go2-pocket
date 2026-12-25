@@ -1,0 +1,115 @@
+{
+  "format": "go2-pocket-program",
+  "version": 1,
+  "name": "02-Aura-dance-music",
+  "steps": [
+    {
+      "action": "move",
+      "seconds": 1,
+      "vx": -0.3,
+      "vy": 0,
+      "wz": 0
+    },
+    {
+      "action": "say",
+      "clip": "huss-huss.mp3"
+    },
+    {
+      "action": "move",
+      "seconds": 2.5,
+      "vx": 0,
+      "vy": 0,
+      "wz": 1.28
+    },
+    {
+      "action": "sit"
+    },
+    {
+      "action": "wait",
+      "seconds": 0.2
+    },
+    {
+      "action": "stand"
+    },
+    {
+      "action": "wait",
+      "seconds": 0.2
+    },
+    {
+      "action": "sit"
+    },
+    {
+      "action": "wait",
+      "seconds": 0.2
+    },
+    {
+      "action": "stand"
+    },
+    {
+      "action": "wait",
+      "seconds": 0.2
+    },
+    {
+      "action": "sit"
+    },
+    {
+      "action": "wait",
+      "seconds": 0.2
+    },
+    {
+      "action": "stand"
+    },
+    {
+      "action": "wait",
+      "seconds": 0.2
+    },
+    {
+      "action": "sit"
+    },
+    {
+      "action": "wait",
+      "seconds": 0.2
+    },
+    {
+      "action": "stand"
+    },
+    {
+      "action": "wait",
+      "seconds": 0.2
+    },
+    {
+      "action": "sit"
+    },
+    {
+      "action": "wait",
+      "seconds": 0.2
+    },
+    {
+      "action": "stand"
+    },
+    {
+      "action": "wait",
+      "seconds": 0.2
+    },
+    {
+      "action": "sit"
+    },
+    {
+      "action": "wait",
+      "seconds": 0.2
+    },
+    {
+      "action": "stand"
+    },
+    {
+      "action": "wait",
+      "seconds": 0.2
+    },
+    {
+      "action": "hush"
+    },
+    {
+      "action": "stop"
+    }
+  ]
+}

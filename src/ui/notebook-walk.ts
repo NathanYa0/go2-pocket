@@ -14,7 +14,7 @@ export class NotebookWalkRunner {
     available(): boolean;
     stand(): Promise<void>;
     freeWalk(): void;
-    send(forward: number): void;
+    send(forward: number, right: number): void;
     halt(): void;
     now?(): number;
     sleep?(ms: number): Promise<void>;
@@ -26,6 +26,15 @@ export class NotebookWalkRunner {
   async run(direction: 'forward' | 'backward', seconds: number): Promise<void> {
     if (!['forward', 'backward'].includes(direction) || !Number.isFinite(seconds) || seconds < .1 || seconds > 3)
       throw new Error('Walk forward/backward for 0.1–3 seconds.');
+    return this.drive(direction === 'forward' ? NOTEBOOK_WALK_INPUT : -NOTEBOOK_WALK_INPUT, 0, seconds);
+  }
+  async turn(yaw: number, seconds: number): Promise<void> {
+    if (!Number.isFinite(yaw) || !yaw || Math.abs(yaw)>1.5 || !Number.isFinite(seconds) || seconds<.1 || seconds>3)
+      throw new Error('Invalid joystick turn.');
+    // Positive yaw is left. Right stick X increases to the right.
+    return this.drive(0, -yaw / 1.5, seconds);
+  }
+  private async drive(forward: number, right: number, seconds: number): Promise<void> {
     if (this.busy) throw new Error('A notebook walk is already running.');
     this.busy = true;
     const epoch = ++this.generation;
@@ -41,7 +50,7 @@ export class NotebookWalkRunner {
       this.moving = true;
       const end = now() + seconds * 1000;
       while (now() < end) {
-        check(); this.deps.send(direction === 'forward' ? NOTEBOOK_WALK_INPUT : -NOTEBOOK_WALK_INPUT);
+        check(); this.deps.send(forward, right);
         await sleep(Math.min(50, Math.max(0, end - now())));
       }
       check();

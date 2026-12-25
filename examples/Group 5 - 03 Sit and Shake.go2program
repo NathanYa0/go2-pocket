@@ -1,0 +1,24 @@
+{
+  "format": "go2-pocket-program",
+  "name": "Group 5 - 03 Sit and Shake",
+  "version": 1,
+  "steps": [
+    {
+      "action": "sit"
+    },
+    {
+      "action": "wait",
+      "seconds": 1
+    },
+    {
+      "action": "stand"
+    },
+    {
+      "action": "shake"
+    },
+    {
+      "action": "wait",
+      "seconds": 4
+    }
+  ]
+}

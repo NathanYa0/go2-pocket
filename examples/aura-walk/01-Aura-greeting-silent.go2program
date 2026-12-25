@@ -1,0 +1,26 @@
+{
+  "format": "go2-pocket-program",
+  "version": 1,
+  "name": "01-Aura-greeting-silent",
+  "steps": [
+    {
+      "action": "person",
+      "seconds": 20,
+      "then": [
+        {
+          "action": "sit"
+        },
+        {
+          "action": "wait",
+          "seconds": 2
+        },
+        {
+          "action": "shake"
+        }
+      ]
+    },
+    {
+      "action": "stop"
+    }
+  ]
+}

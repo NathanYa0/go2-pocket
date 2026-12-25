@@ -11,8 +11,10 @@ import { SPORT_CMD } from '../protocol/topics';
  *    ends that recording, and runs once. Do not run again on the final callback.
  * 3. Use runner.runFromStanding(entry) for the standing-gated speech panel.
  *    It rechecks fresh stationary standing telemetry before sending the motion.
- *    runner.run(entry) establishes standing first for other workflows.
- *    A timer alone is not standing proof; never publish directly from speech.
+ *    runner.run(entry) requests standing first for other workflows. Its
+ *    allowlisted ordinary actions may assume standing after 3 seconds with a
+ *    red warning. That assumption is never written into robot telemetry and
+ *    never applies to backflips or runFromStanding. Never publish from speech.
  * 4. Keep cancellation wired to Stop, emergency stop, panel close/background,
  *    navigation, disconnect, and loss of standing. Never resume an old job.
  *
@@ -69,12 +71,17 @@ interface Dependencies {
   send(apiId: number, parameter?: string): void;
   now?(): number;
   sleep?(ms: number): Promise<void>;
+  standingWarning?(message: string | null): void;
 }
+// Ordinary actions may use the user's requested timed fallback. Never extend
+// this to flips or new tricks by default. This is an assumption, not telemetry.
+const ASSUMED_STANDING_ACTIONS: readonly number[] = [SPORT_CMD.StandUp, SPORT_CMD.Sit, SPORT_CMD.StandDown, SPORT_CMD.Hello];
+export const STANDING_ASSUME_AFTER_MS = 3000;
 export class StandingMotionRunner {
   private generation = 0;
   private busy = false;
   constructor(private deps: Dependencies) {}
-  cancel(): void { this.generation++; }
+  cancel(): void { this.generation++; this.deps.standingWarning?.(null); }
   /** Speech panel already requires standing: do not issue a redundant StandUp. */
   runFromStanding(motion: MotionDefinition): void {
     if (this.busy) throw new Error('A motion is already running.');
@@ -89,7 +96,7 @@ export class StandingMotionRunner {
     haltFirst?: boolean;
     skipStandIfAlreadyStanding?: boolean;
     beforeMotion?: () => Promise<void>;
-  } = {}): Promise<void> {
+  } = {}): Promise<'confirmed' | 'assumed'> {
     if (this.busy) throw new Error('A speech motion is already running.');
     this.busy = true;
     const epoch = ++this.generation;
@@ -100,11 +107,16 @@ export class StandingMotionRunner {
     };
     try {
       check();
+      this.deps.standingWarning?.(null);
       const requestedAt = now();
+      const allowAssumption = ASSUMED_STANDING_ACTIONS.includes(motion.apiId);
       if (!options.skipStandIfAlreadyStanding || !confirmedStanding(this.deps.state(), now(), -Infinity)) {
         if (options.haltFirst !== false) this.deps.send(SPORT_CMD.StopMove);
         check();
         this.deps.send(SPORT_CMD.StandUp);
+      }
+      if (allowAssumption && !confirmedStanding(this.deps.state(), now(), -Infinity)) {
+        this.deps.standingWarning?.('Standing not confirmed. Continuing after 3 seconds. Watch the dog; press Stop if it is not standing.');
       }
       let stableAt: number | null = null, lastSample = -Infinity;
       while (now() - requestedAt < 8000) {
@@ -131,13 +143,25 @@ export class StandingMotionRunner {
               }
               check();
               if (!options.standOnly) this.deps.send(motion.apiId, motion.parameter);
-              return;
+              this.deps.standingWarning?.(null);
+              return 'confirmed';
             }
           }
         } else { stableAt = null; lastSample = -Infinity; }
         await sleep(100);
+        if (allowAssumption && now() - requestedAt >= STANDING_ASSUME_AFTER_MS) {
+          check();
+          this.deps.standingWarning?.('Standing assumed after 3 seconds — not confirmed by the robot. Watch the dog; press Stop if needed.');
+          if (standingDelayMs > 0) { await sleep(standingDelayMs); check(); }
+          if (options.beforeMotion) { await options.beforeMotion(); check(); }
+          if (!options.standOnly) this.deps.send(motion.apiId, motion.parameter);
+          return 'assumed';
+        }
       }
       throw new Error(`Standing was not confirmed. The ${motion.name} command was not sent.`);
+    } catch (error) {
+      this.deps.standingWarning?.(null);
+      throw error;
     } finally { this.busy = false; }
   }
 }
